@@ -1,4 +1,4 @@
-// Earth & Universe: the tide, sky and sunlight cards. Everything they draw is
+// Earth & Universe: the tide, current, sky, sunlight and sunburn cards. Everything they draw is
 // worked out by the integration on this server; the cards load nothing else.
 const TYPE = 'earth_universe/card';
 const MINUTE = 60000;
@@ -10,6 +10,23 @@ const html = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const PLANETS = ['Mercury', 'Venus', 'Mars', 'Jupiter', 'Saturn'];
 const COLORS = { Moon: '#d9dde3', Mercury: '#338ced', Mars: '#e76624', Venus: '#00a888', Jupiter: '#d28e05', Saturn: '#e24d8b' };
+
+// Changes what is on the page into what it should be, keeping the elements, so that
+// a finger or the keyboard does not lose hold of what it is on.
+const morph = (from, to) => {
+  const [old, next] = [[...from.childNodes], [...to.childNodes]];
+  next.forEach((b, i) => {
+    const a = old[i];
+    if (!a) { from.appendChild(b); return; }
+    if (a.nodeName !== b.nodeName) { from.replaceChild(b, a); return; }
+    if (a.nodeType !== 1) { if (a.data !== b.data) a.data = b.data; return; }
+    for (const { name, value } of b.attributes) if (a.getAttribute(name) !== value) a.setAttribute(name, value);
+    if (a.localName.includes('-')) return;
+    for (const { name } of [...a.attributes]) if (!b.hasAttribute(name)) a.removeAttribute(name);
+    morph(a, b);
+  });
+  old.slice(next.length).forEach((a) => a.remove());
+};
 
 const STYLE = `
   :host { display: block; }
@@ -23,6 +40,8 @@ const STYLE = `
   .tip { text-align: center; min-height: 16px; margin-top: 2px; }
   .note { margin: 8px 4px 0; }
   svg { display: block; width: 100%; touch-action: pan-y; user-select: none; -webkit-user-select: none; overflow: hidden; }
+  svg[data-drag] { cursor: crosshair; }
+  svg[data-drag] * { pointer-events: none; }
   text { font-family: var(--ha-font-family-body, Roboto, "Helvetica Neue", Arial, sans-serif); font-size: 11px; fill: var(--secondary-text-color); }
   text.strong { fill: var(--primary-text-color); font-weight: 500; }
   .grid { stroke: var(--divider-color); stroke-width: 1; }
@@ -43,7 +62,22 @@ const STYLE = `
   li .when { text-align: right; font-size: 13px; line-height: 18px; white-space: nowrap; }
   .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 2px 4px 0; font-size: 12px; color: var(--secondary-text-color); }
   .legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  button { font: inherit; font-size: 12px; line-height: 16px; min-height: 32px; padding: 6px 12px; border-radius: 16px; border: 1px solid var(--divider-color); background: none; color: var(--primary-text-color); cursor: pointer; flex: none; }
+  button[aria-pressed=true] { background: var(--secondary-background-color, #eee); }
+  :focus-visible { outline: 2px solid var(--primary-color, #257de0); outline-offset: 2px; }
+  .big { font-size: 34px; line-height: 40px; font-weight: 500; margin: 0 4px; }
+  .skin { margin: 14px 4px 0; }
+  .skin input { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 44px; margin: 0; border-radius: 10px; cursor: pointer; border: 1px solid var(--divider-color); box-sizing: border-box; padding: 0; }
+  .skin input::-webkit-slider-thumb { -webkit-appearance: none; width: calc(100% / 6); height: 42px; border-radius: 9px; border: 3px solid #fff; background: transparent; box-shadow: 0 0 0 2px #257de0, inset 0 0 0 1px rgba(0,0,0,.35); }
+  .skin input::-moz-range-thumb { width: calc(100% / 6 - 6px); height: 36px; border-radius: 9px; border: 3px solid #fff; background: transparent; box-shadow: 0 0 0 2px #257de0, inset 0 0 0 1px rgba(0,0,0,.35); }
+  .types { display: grid; grid-template-columns: repeat(6, 1fr); text-align: center; font-size: 12px; line-height: 20px; color: var(--secondary-text-color); }
+  .types b { color: var(--primary-text-color); font-weight: 500; }
 `;
+
+const PLACE = { name: 'place', selector: { config_entry: { integration: 'earth_universe' } } };
+const LABELS = { title: 'Title (leave empty for none)', place: 'Place (home if empty)', events: 'How many coming events' };
+const computeLabel = (s) => LABELS[s.name] || s.name;
 
 class EarthCard extends HTMLElement {
   setConfig(config) {
@@ -52,15 +86,34 @@ class EarthCard extends HTMLElement {
       this.attachShadow({ mode: 'open' });
       this.shadowRoot.innerHTML = `<style>${STYLE}</style><ha-card><div id="body"></div></ha-card>`;
       this._body = this.shadowRoot.getElementById('body');
-      const move = (event) => {
+      const touch = (event) => {
         const svg = event.target.closest?.('svg[data-drag]');
-        if (!svg || (event.type === 'pointermove' && event.pointerType !== 'mouse' && !event.pressure)) return;
+        if (!svg) return;
+        if (event.type === 'pointerdown') {
+          this._held = true;
+          try { svg.setPointerCapture(event.pointerId); } catch { /* The finger is up already. */ }
+        }
+        if (!this._held && event.pointerType !== 'mouse') return;
+        clearTimeout(this._fade);
         const box = svg.getBoundingClientRect();
-        this._drag(svg.dataset.drag, ((event.clientX - box.left) / box.width) * this._width);
+        this._drag(svg.dataset.drag, ((event.clientX - box.left) / box.width) * this._width, this._held);
       };
-      this._body.addEventListener('pointerdown', move);
-      this._body.addEventListener('pointermove', move);
-      this._body.addEventListener('pointerleave', () => this._drag(null));
+      // A reading stays a few seconds after the finger lifts.
+      const leave = (event) => {
+        if (event.type !== 'pointerleave') this._held = false;
+        if (this._held) return;
+        clearTimeout(this._fade);
+        if (event.pointerType !== 'mouse') this._fade = setTimeout(() => this._drag(null), 5000);
+        else if (event.type === 'pointerleave') this._drag(null);
+      };
+      this._body.addEventListener('pointerdown', touch);
+      this._body.addEventListener('pointermove', touch);
+      for (const name of ['pointerup', 'pointercancel', 'pointerleave']) this._body.addEventListener(name, leave);
+      this._body.addEventListener('input', (event) => { this._skin = Number(event.target.value); this._draw(); });
+      this._body.addEventListener('click', (event) => {
+        const button = event.target.closest?.('button[data-act]');
+        if (button) { this._act(button.dataset.act); this._draw(); }
+      });
     }
     this._draw();
   }
@@ -97,7 +150,7 @@ class EarthCard extends HTMLElement {
     if (!this._hass || this._loading) return;
     this._loading = true;
     try {
-      this._data = await this._hass.callWS({ type: TYPE, card: this.constructor.card });
+      this._data = await this._hass.callWS({ type: TYPE, card: this.constructor.card, ...(this._config.place ? { place: this._config.place } : {}) });
       this._problem = this._data ? '' : this.constructor.nothing;
       this._loaded = Date.now();
     } catch (err) {
@@ -108,6 +161,9 @@ class EarthCard extends HTMLElement {
     this._draw();
   }
 
+  // What a button does.
+  _act(what) { this._open = this._open === what ? null : what; }
+
   _drag(chart, x) {
     if (!this._data) return;
     this._at = chart ? { chart, x } : null;
@@ -117,23 +173,30 @@ class EarthCard extends HTMLElement {
   _draw() {
     if (!this._body) return;
     if (!this._data) {
-      this._body.innerHTML = this._problem ? `<div class="note">${html(this._problem)}</div>` : '';
+      this._show(this._problem ? `<div class="note">${html(this._problem)}</div>` : '');
       return;
     }
     if (!this._width) { this._width = Math.round(this._body.clientWidth); if (!this._width) return; }
     const title = this._config.title ?? this.constructor.heading;
-    this._body.innerHTML = (title ? `<h2>${html(title)}</h2>` : '') + this._paint(this._data, this._width, Date.now() / 1000);
+    this._show((title ? `<h2>${html(title)}</h2>` : '') + this._paint(this._data, this._width, Date.now() / 1000));
   }
 
-  // Local time, in the reader's language and Home Assistant's time zone.
+  _show(markup) {
+    const next = document.createElement('template');
+    next.innerHTML = markup;
+    morph(this._body, next.content);
+  }
+
+  // The time there, in the reader's language.
   _format(options) {
-    const key = JSON.stringify(options);
+    const zone = this._data?.zone || this._hass?.config?.time_zone;
+    const key = `${zone}${JSON.stringify(options)}`;
     this._formats ??= {};
     if (!this._formats[key]) {
       const l = this._hass?.locale || {};
       const twelve = l.time_format === '12' ? true : l.time_format === '24' ? false : undefined;
       const f = new Intl.DateTimeFormat(l.language || undefined, {
-        timeZone: this._hass?.config?.time_zone, ...(options.hour && twelve !== undefined && options.hourCycle === undefined ? { hour12: twelve } : {}), ...options,
+        timeZone: zone, ...(options.hour && twelve !== undefined && options.hourCycle === undefined ? { hour12: twelve } : {}), ...options,
       });
       this._formats[key] = (s) => f.format(new Date(s * 1000));
     }
@@ -169,7 +232,7 @@ class EarthCard extends HTMLElement {
   }
 
   static getConfigForm() {
-    return { schema: [{ name: 'title', selector: { text: {} } }], computeLabel: () => 'Title (leave empty for none)' };
+    return { schema: [{ name: 'title', selector: { text: {} } }, PLACE], computeLabel };
   }
 
   static getStubConfig() { return {}; }
@@ -187,7 +250,7 @@ class TideCard extends EarthCard {
 
   static heading = 'Tides';
 
-  static nothing = 'There is no tide station near home. You can choose one in the options of Earth & Universe.';
+  static nothing = 'There is no tide station near here. You can choose one in the options of Earth & Universe.';
 
   _length(m, digits = 1) {
     const feet = this._hass?.config?.unit_system?.length !== 'km';
@@ -217,7 +280,8 @@ class TideCard extends EarthCard {
       return hi > lo ? Math.round(clamp((height(t) - lo) / (hi - lo), 0, 1) * 100) : null;
     };
     const H = 250;
-    const [t0, t1] = [now - 6 * HOUR, now + 30 * HOUR];
+    const week = this._open === 'week';
+    const [t0, t1] = [now - 6 * HOUR, now + (week ? 162 : 30) * HOUR];
     const [left, right, top, bottom] = [30, W - 8, 58, H - 40];
     const x = (t) => left + ((t - t0) / (t1 - t0)) * (right - left);
     const shown = d.turns.filter((t) => t[0] > t0 && t[0] < t1);
@@ -233,7 +297,7 @@ class TideCard extends EarthCard {
       s += `<line x1="${left}" x2="${right}" y1="${y(v)}" y2="${y(v)}" class="${Math.abs(v) < 1e-6 ? 'axis' : 'grid'}"/>
         <text x="${left - 6}" y="${y(v) + 4}" text-anchor="end">${v.toFixed(tick < 1 ? 1 : 0).replace('-', '−')}</text>`;
     }
-    const curve = (a, b) => { const p = []; for (let t = a; t < b; t += 360) p.push([x(t), y(height(t) * unit)]); p.push([x(b), y(height(b) * unit)]); return p; };
+    const curve = (a, b) => { const p = []; for (let t = a; t < b; t += week ? 1800 : 360) p.push([x(t), y(height(t) * unit)]); p.push([x(b), y(height(b) * unit)]); return p; };
     for (const [a, b, color] of [[t0, now, '#878787'], [now, t1, '#257de0']]) {
       const p = line(curve(a, b));
       s += `<path d="${p}L${x(b)} ${bottom}L${x(a)} ${bottom}Z" fill="${color}" opacity="0.2"/><path d="${p}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round"/>`;
@@ -243,15 +307,19 @@ class TideCard extends EarthCard {
       const hour = this._hourOf(t);
       if (hour % 6) continue;
       if (hour === 0) { edges.push(t); s += `<line x1="${x(t)}" x2="${x(t)}" y1="${top - 6}" y2="${bottom}" class="axis dash"/>`; }
-      s += `<text x="${clamp(x(t), 16, W - 24)}" y="${bottom + 17}" text-anchor="middle">${hour === 0 ? 'Midnight' : hour === 12 ? 'Noon' : html(this._hourName(t))}</text>`;
+      if (!week) s += `<text x="${clamp(x(t), 16, W - 24)}" y="${bottom + 17}" text-anchor="middle">${hour === 0 ? 'Midnight' : hour === 12 ? 'Noon' : html(this._hourName(t))}</text>`;
     }
     edges.push(t1);
     for (let i = 0; i < edges.length - 1; i += 1) {
-      if (x(edges[i + 1]) - x(edges[i]) > 64) s += `<text class="strong" x="${(x(edges[i]) + x(edges[i + 1])) / 2}" y="${H - 7}" text-anchor="middle">${html(this._day((edges[i] + edges[i + 1]) / 2, now))}</text>`;
+      const [a, b] = [edges[i], edges[i + 1]];
+      if (week && x(b) - x(a) > 30) s += `<text class="strong" x="${(x(a) + x(b)) / 2}" y="${bottom + 17}" text-anchor="middle">${html(this._format({ weekday: 'short' })((a + b) / 2))}</text><text x="${(x(a) + x(b)) / 2}" y="${bottom + 31}" text-anchor="middle">${html(this._format({ day: 'numeric' })((a + b) / 2))}</text>`;
+      if (!week && x(b) - x(a) > 64) s += `<text class="strong" x="${(x(a) + x(b)) / 2}" y="${H - 7}" text-anchor="middle">${html(this._day((a + b) / 2, now))}</text>`;
     }
     const nx = x(now);
     s += `<line class="now" x1="${nx}" x2="${nx}" y1="22" y2="${bottom}"/>`;
-    for (const [t, v, isHigh] of shown) {
+    const pools = d.pools || [];
+    if (week) for (const [t, v] of pools) if (t < t1) s += `<circle cx="${x(t)}" cy="${y(v * unit)}" r="5" fill="#00a888" stroke="var(--card-background-color, #fff)" stroke-width="2"/>`;
+    for (const [t, v, isHigh] of week ? [] : shown) {
       const past = t < now;
       const time = this._clock(t);
       const half = time.length * 3.1;
@@ -275,6 +343,7 @@ class TideCard extends EarthCard {
       s += `<line class="cursor" x1="${px}" x2="${px}" y1="${top - 6}" y2="${bottom}"/><circle cx="${px}" cy="${y(height(t) * unit)}" r="4" fill="var(--primary-text-color)"/>`;
       tip = html(`${this._format({ weekday: 'long' })(t)} ${this._clock(t)}: ${this._length(height(t))}${part === null ? '' : `, ${part}% max`}`);
     }
+    const pool = pools.length ? `<div class="note">Next very low tide in daylight: ${html(`${this._format({ weekday: 'short', month: 'short', day: 'numeric' })(pools[0][0])}, ${this._clock(pools[0][0])}`)}, ${this._length(pools[0][1])}.</div>` : '';
     const next = d.turns.find((t) => t[0] > now);
     const rising = next ? next[2] : height(now + 60) > height(now);
     const minutes = next ? Math.round((next[0] - now) / 60) : 0;
@@ -283,7 +352,7 @@ class TideCard extends EarthCard {
       ? `<div class="note">${lift > 0 ? 'Low' : 'High'} air pressure may be ${lift > 0 ? 'raising' : 'lowering'} the sea by about ${this._length(Math.abs(lift))}.</div>` : '';
     return `<div class="facts"><div><div class="label">Now, ${rising ? 'rising' : 'falling'}</div><div class="value">${this._length(height(now))} ${rising ? '↑' : '↓'}</div></div>
       ${next ? `<div><div class="label">${next[2] ? 'High' : 'Low'} tide in ${Math.floor(minutes / 60)}h ${minutes % 60}m</div><div class="value">${html(this._clock(next[0]))}, ${this._length(next[1])}</div></div>` : ''}</div>
-      <svg data-drag="tide" viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Tide curve">${s}</svg><div class="tip">${tip}</div>${pressure}${d.free ? '' : '<div class="note">This station’s data is for non-commercial use (TICON-4, CC BY-NC 4.0).</div>'}`;
+      <svg data-drag="tide" viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Tide curve">${s}</svg><div class="tip">${tip}</div><div class="row"><div>${pool}</div><button data-act="week" aria-pressed="${week}">Week</button></div>${week && pools.some((p) => p[0] < t1) ? '<div class="legend"><span><i style="background:#00a888;width:9px;height:9px;border-radius:50%"></i>Very low, in daylight</span></div>' : ''}${pressure}${d.free ? '' : '<div class="note">This station’s data is for non-commercial use (TICON-4, CC BY-NC 4.0).</div>'}`;
   }
 }
 
@@ -296,7 +365,7 @@ class CurrentCard extends EarthCard {
 
   static heading = 'Tidal current';
 
-  static nothing = 'There is no tidal current station near home. You can choose one in the options of Earth & Universe. They cover US waters.';
+  static nothing = 'There is no tidal current station near here. You can choose one in the options of Earth & Universe. They cover US waters.';
 
   _paint(d, W, now) {
     const speed = (t) => {
@@ -375,7 +444,7 @@ class CurrentCard extends EarthCard {
       ${next ? `<div><div class="label">Slack water in ${Math.floor(minutes / 60)}h ${minutes % 60}m</div><div class="value">${html(this._clock(next[0]))}</div></div>` : ''}</div>
       <svg data-drag="current" viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Tidal current">${s}</svg>
       <div class="legend"><span><i style="background:${FLOW.flood}"></i>Flood, coming in</span><span><i style="background:${FLOW.ebb}"></i>Ebb, going out</span></div><div class="tip">${html(tip)}</div>
-      <div class="note">Predicted at ${html(d.station)}, ${away} from home. The next channel may differ. Not for navigation.</div>`;
+      <div class="note">Predicted at ${html(d.station)}, ${away} ${d.home === false ? 'away' : 'from home'}. The next channel may differ. Not for navigation.</div>`;
   }
 }
 
@@ -515,7 +584,7 @@ class SkyCard extends EarthCard {
     const facts = `<div class="facts"><div><div class="label">Fully dark</div><div class="value">${html(dark)}</div></div>${d.night_cloud != null ? `<div><div class="label">Cloud tonight</div><div class="value">${d.night_cloud}%${d.night_cloud < 25 ? ', mostly clear' : d.night_cloud > 75 ? ', mostly cloudy' : ''}</div></div>` : ''}</div>`;
     const phase = m.illumination > 98.5 ? 'Full' : m.illumination < 1.5 ? 'New' : Math.abs(m.illumination - 50) < 4 ? (m.waxing ? 'First quarter' : 'Last quarter') : `${m.waxing ? 'Waxing' : 'Waning'} ${m.illumination > 50 ? 'gibbous' : 'crescent'}`;
     const moon = `<div class="moon"><svg viewBox="0 0 100 100" role="img" aria-label="The Moon tonight">${this._moon(d)}</svg><div><div class="value">${phase}, ${Math.round(m.illumination)}% lit</div>
-      <div class="label">Rises ${html(this._clock(m.rise))}, sets ${html(this._clock(m.set))}. ${m.next_full < m.next_new ? `Full ${html(dayDate(m.next_full))}, new ${html(dayDate(m.next_new))}` : `New ${html(dayDate(m.next_new))}, full ${html(dayDate(m.next_full))}`}</div></div></div>`;
+      <div class="label">Rises ${html(this._clock(m.rise))}, sets ${html(this._clock(m.set))}. ${m.next_full < m.next_new ? `Full ${html(dayDate(m.next_full))}, new ${html(dayDate(m.next_new))}` : `New ${html(dayDate(m.next_new))}, full ${html(dayDate(m.next_full))}`}</div></div><button data-act="month" aria-pressed="${this._open === 'month'}" style="margin-left:auto">Month</button></div>${this._open === 'month' ? this._month(d, W, now) : ''}`;
     const far = this._format({ month: 'short', day: 'numeric', year: 'numeric' });
     const wanted = Number(this._config.events ?? 6);
     const events = d.events.slice(0, wanted).map((e) => `<li><ha-icon icon="${EVENT_ICONS[e.kind] || 'mdi:star'}"></ha-icon><div><b>${html(e.title)}</b><div class="label">${html(e.detail)}${e.cloud != null ? `. Forecast: ${Math.round(e.cloud)}% cloud` : ''}</div></div>
@@ -525,6 +594,23 @@ class SkyCard extends EarthCard {
     return `${facts}<svg class="night" viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="The sky at ${html(this._clock(at))}">${s}</svg>
       <svg data-drag="when" viewBox="0 0 ${W} ${TH}" height="${TH}" role="img" aria-label="When the Moon and planets are up" style="margin-top:6px">${g}</svg>
       <div class="tip">${html(tip)}${this._at ? '' : '. Slide along the bars for another time.'}</div>${moon}${events ? `<h3>Coming up</h3><ul>${events}</ul>` : ''}${nextEclipse}`;
+  }
+
+  // Five weeks of the Moon, a row for each week.
+  _month(d, W, now) {
+    const [cell, row, top] = [W / 7, 46, 18];
+    const date = this._format({ year: 'numeric', month: 'numeric', day: 'numeric' });
+    const NAMES = { new: 'New', first: 'First', full: 'Full', last: 'Last' };
+    let s = '';
+    d.month.forEach(([t, lit, waxing, mark], i) => {
+      const [cx, cy] = [cell * ((i % 7) + 0.5), top + row * Math.floor(i / 7)];
+      if (i < 7) s += `<text x="${cx}" y="11" text-anchor="middle">${html(this._format({ weekday: 'narrow' })(t))}</text>`;
+      if (date(t) === date(now)) s += `<rect x="${cx - cell / 2 + 2}" y="${cy}" width="${cell - 4}" height="${row - 2}" rx="8" fill="none" stroke="#f47230" stroke-width="1.5"/>`;
+      s += `<g transform="translate(${cx - 11} ${cy + 4}) scale(0.22)">${this._moon({ moon: { illumination: lit, waxing }, south: d.south })}</g>
+        <text class="${mark ? 'strong' : ''}" x="${cx}" y="${cy + 39}" text-anchor="middle">${html(this._format({ day: 'numeric' })(t))}${mark ? ` ${NAMES[mark]}` : ''}</text>`;
+    });
+    const H = top + row * 5;
+    return `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="The Moon over five weeks" style="margin-top:8px">${s}</svg>`;
   }
 
   // The lit part of the Moon as seen from this side of the equator, in a 100 by 100 box.
@@ -539,8 +625,8 @@ class SkyCard extends EarthCard {
 
   static getConfigForm() {
     return {
-      schema: [{ name: 'title', selector: { text: {} } }, { name: 'events', default: 6, selector: { number: { min: 0, max: 20, mode: 'box' } } }],
-      computeLabel: (s) => (s.name === 'events' ? 'How many coming events' : 'Title (leave empty for none)'),
+      schema: [{ name: 'title', selector: { text: {} } }, { name: 'events', default: 6, selector: { number: { min: 0, max: 20, mode: 'box' } } }, PLACE],
+      computeLabel,
     };
   }
 
@@ -550,6 +636,23 @@ class SkyCard extends EarthCard {
 // ---- Sunlight ------------------------------------------------------------------------
 const UV_BANDS = [[0, 3, 'Low'], [3, 6, 'Moderate'], [6, 8, 'High'], [8, 11, 'Very high'], [11, 99, 'Extreme']];
 const band = (v) => UV_BANDS.find(([a, b]) => Math.round(v) >= a && Math.round(v) < b)[2];
+
+// Seconds from then until skin of one type starts to redden, following the UV through
+// the day, under the forecast clouds where there are any. Null if the Sun sets first.
+const uvAt = (p) => p[3] ?? p[1];
+const uvBurn = (d, skin, start) => {
+  let dose = 0;
+  for (let i = 1; i < d.curve.length; i += 1) {
+    const [a, b] = [d.curve[i - 1], d.curve[i]];
+    if (b[0] <= start) continue;
+    const since = Math.max(a[0], start);
+    const first = uvAt(a) + ((uvAt(b) - uvAt(a)) * (since - a[0])) / (b[0] - a[0]);
+    const gained = ((first + uvAt(b)) / 2) * d.strength * (b[0] - since);
+    if (gained && dose + gained >= d.doses[skin]) return since - start + ((b[0] - since) * (d.doses[skin] - dose)) / gained;
+    dose += gained;
+  }
+  return null;
+};
 
 class SunCard extends EarthCard {
   static card = 'sun';
@@ -607,20 +710,22 @@ class SunCard extends EarthCard {
     const [yt, yb] = [6, YH - 18];
     const wx = (t) => left + ((t - d.year[0][0]) / (364 * DAY)) * (right - left);
     const hy = (h) => yb - (h / 24) * (yb - yt);
-    let g = `<rect x="${left}" y="${yt}" width="${right - left}" height="${yb - yt}" fill="#1d3a5c" opacity="0.75"/>`;
-    const days = d.year.filter((q) => q[1] != null && q[2] != null);
-    let run = [];
-    const flush = () => {
-      if (run.length > 1) g += `<path d="${line(run.map((q) => [wx(q[0]), hy(q[3])]))}${run.slice().reverse().map((q) => `L${wx(q[0]).toFixed(1)} ${hy(q[4]).toFixed(1)}`).join('')}Z" fill="#f2c14e"/>`;
-      run = [];
-    };
-    for (const q of days) {
-      const [a, b] = [this._hourOf(q[1]), this._hourOf(q[2])];
-      const row = [...q, a, b < a ? 24 : b];
-      if (run.length && q[0] - run.at(-1)[0] > 8 * DAY) flush();
-      run.push(row);
+    let g = `<rect x="${left}" y="${yt}" width="${right - left}" height="${yb - yt}" fill="#1d3a5c"/>`;
+    // From the darkest to the lightest: some twilight, bright twilight, the Sun up.
+    for (const [k, color] of [[5, '#4d6d94'], [3, '#b58b8b'], [1, '#f2c14e']]) {
+      let run = [];
+      const flush = () => {
+        if (run.length > 1) g += `<path d="${line(run.map((q) => [wx(q[0]), hy(q[1])]))}${run.slice().reverse().map((q) => `L${wx(q[0]).toFixed(1)} ${hy(q[2]).toFixed(1)}`).join('')}Z" fill="${color}"/>`;
+        run = [];
+      };
+      for (const q of d.year) {
+        if (q[k] == null || q[k + 1] == null) { flush(); continue; }
+        if (q[k + 1] - q[k] >= DAY) { run.push([q[0], 0, 24]); continue; }
+        const [a, b] = [this._hourOf(q[k]), this._hourOf(q[k + 1])];
+        run.push([q[0], q[k] < q[0] - DAY / 2 && a > 12 ? 0 : a, b < a && b < 12 ? 24 : b]);
+      }
+      flush();
     }
-    flush();
     for (const h of [6, 12, 18]) g += `<line x1="${left}" x2="${right}" y1="${hy(h)}" y2="${hy(h)}" stroke="#fff" opacity="0.35"/><text x="${left - 5}" y="${hy(h) + 4}" text-anchor="end">${h === 12 ? 'Noon' : html(this._hourName(d.today + h * HOUR))}</text>`;
     let month = '';
     for (let t = d.year[0][0]; t < d.year[0][0] + 364 * DAY; t += DAY) {
@@ -633,18 +738,120 @@ class SunCard extends EarthCard {
     const hit = this._at?.chart === 'year' ? d.year.reduce((a, b) => (Math.abs(wx(b[0]) - this._at.x) < Math.abs(wx(a[0]) - this._at.x) ? b : a)) : null;
     if (hit) {
       g += `<line x1="${wx(hit[0])}" x2="${wx(hit[0])}" y1="${yt}" y2="${yb}" stroke="#fff" stroke-width="1.5"/>`;
-      yearTip = `${this._format({ month: 'long', day: 'numeric' })(hit[0])}: ${hit[1] && hit[2] && hit[2] - hit[1] < DAY ? `${this._clock(hit[1])} to ${this._clock(hit[2])}, ${long(hit[2] - hit[1])} of daylight` : 'no sunrise or sunset'}`;
+      yearTip = `${this._format({ month: 'long', day: 'numeric' })(hit[0])}: ${hit[1] && hit[2] && hit[2] - hit[1] < DAY ? `${this._clock(hit[1])} to ${this._clock(hit[2])}, ${long(hit[2] - hit[1])} of daylight` : hit[1] ? 'the Sun does not set' : 'the Sun does not rise'}`;
     }
-    const burn = d.burn?.[d.skin];
+    const burn = uvBurn(d, d.skin, now);
+    const q = d.day;
     const uv = d.uv ?? 0;
     return `<div class="facts snug"><div><div class="label">UV now${d.cloud != null ? ' (clouds)' : ''}</div><div class="value">${uv.toFixed(1)} ${band(uv).toLowerCase()}</div></div>
       <div><div class="label">Clear-sky peak</div><div class="value">${d.uv_peak.toFixed(1)} ${band(d.uv_peak).toLowerCase()}</div></div>
-      <div><div class="label">Sunburn in about</div><div class="value">${burn ? (burn > 240 ? 'over 4 h' : `${burn} min`) : '–'}</div></div></div>
+      <div><div class="label">Sunburn in about</div><div class="value">${burn == null ? 'Not today' : burn > 240 * 60 ? 'over 4 h' : `${Math.round(burn / 60)} min`}</div></div></div>
       <svg data-drag="uv" viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="UV index through the day">${s}</svg>
       ${clouds ? '<div class="legend"><span><i style="background:#d28e05"></i>Clear sky</span><span><i style="background:#257de0"></i>With forecast clouds</span></div>' : ''}<div class="tip">${html(tip)}</div>
-      <h3>Daylight: ${html(this._clock(d.sunrise))} to ${html(this._clock(d.sunset))}${d.sunrise && d.sunset && d.sunset > d.sunrise ? `, ${long(d.sunset - d.sunrise)}` : ''}</h3>
-      <svg data-drag="year" viewBox="0 0 ${W} ${YH}" height="${YH}" role="img" aria-label="Sunrise and sunset through the year">${g}</svg><div class="tip">${html(yearTip)}</div>
+      <h3>Daylight: ${html(this._clock(q.sunrise))} to ${html(this._clock(q.sunset))}${q.length ? `, ${long(q.length)}` : ''}</h3>
+      <div class="note" style="margin:0 4px 6px">${html([q.civil_start && q.civil_end ? `First light ${this._clock(q.civil_start)}, last light ${this._clock(q.civil_end)}` : '', `Sun highest ${this._clock(q.noon)}`, q.change == null ? '' : Math.abs(q.change) < 30 ? 'Same length as yesterday' : `${Math.round(Math.abs(q.change) / 60)} min ${q.change > 0 ? 'longer' : 'shorter'} than yesterday`].filter(Boolean).join('. '))}.</div>
+      <svg data-drag="year" viewBox="0 0 ${W} ${YH}" height="${YH}" role="img" aria-label="Sunrise and sunset through the year">${g}</svg><div class="legend"><span><i style="background:#f2c14e"></i>Sun up</span><span><i style="background:#b58b8b"></i>Bright twilight</span><span><i style="background:#4d6d94"></i>Faint twilight</span><span><i style="background:#1d3a5c"></i>Dark</span></div><div class="tip">${html(yearTip)}</div>
       <div class="note">Sunburn time is a rough estimate for unprotected skin of type ${d.skin}. Water, sand and snow make it shorter.</div>`;
+  }
+
+  getCardSize() { return 9; }
+}
+
+// ---- Sunburn -------------------------------------------------------------------------
+// The six types of the Fitzpatrick scale.
+const SKIN = [
+  ['I', '#f6dcc8', 'Always burns, never tans'], ['II', '#eec5a5', 'Usually burns, tans a little'],
+  ['III', '#d9a577', 'Sometimes burns, tans evenly'], ['IV', '#b57c4f', 'Rarely burns, tans easily'],
+  ['V', '#7f4f2e', 'Very rarely burns'], ['VI', '#4a2c1b', 'Almost never burns'],
+];
+
+class BurnCard extends EarthCard {
+  static card = 'sun';
+
+  static heading = 'Time to sunburn';
+
+  static nothing = '';
+
+  _act() { this._start = null; }
+
+  _drag(chart, x, held) {
+    if (!this._data || !chart || !held) return;
+    this._start = x;
+    this._draw();
+  }
+
+  _paint(d, W, now) {
+    const c = d.curve;
+    const lit = c.filter((p) => p[1] > 0.05);
+    if (!lit.length) return '<div class="note">The Sun is too low to burn today.</div>';
+    const skin = this._skin ?? d.skin;
+    const [left, right] = [30, W - 10];
+    const [t0, t1] = [Math.floor((lit[0][0] - 900) / 1800) * 1800, Math.ceil((lit.at(-1)[0] + 900) / 1800) * 1800];
+    const x = (t) => left + ((t - t0) / (t1 - t0)) * (right - left);
+    // Dragging gives a place on the chart; it becomes a time, to the nearest 5 minutes.
+    if (this._start != null && this._start < 1e6) this._start = Math.round((t0 + clamp((this._start - left) / (right - left), 0, 1) * (t1 - t0)) / 300) * 300;
+    if (this._start != null && (this._start < c[0][0] || this._start > c.at(-1)[0])) this._start = null;
+    const up = now > t0 && now < lit.at(-1)[0];
+    const start = this._start ?? (up ? now : d.day.noon);
+    const span = (s) => { const m = Math.max(1, Math.round(s / 60)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`; };
+
+    const [top, base, rowH] = [30, 104, 27];
+    const H = base + 24 + rowH * 6;
+    const most = Math.max(3, ...c.map((p) => p[1])) * 1.08;
+    const y = (v) => base - (v / most) * (base - top);
+    const uv = (t) => { const q = clamp((t - c[0][0]) / 900, 0, c.length - 1); const i = Math.min(c.length - 2, Math.floor(q)); return uvAt(c[i]) + (q - i) * (uvAt(c[i + 1]) - uvAt(c[i])); };
+    const pts = c.filter((p) => p[0] >= t0 && p[0] <= t1);
+    const curve = line(pts.map((p) => [x(p[0]), y(uvAt(p))]));
+    const early = x(clamp(start, t0, t1)) < W / 2;
+    let s = `<text x="${early ? right : left}" y="${top - 6}" text-anchor="${early ? 'end' : 'start'}">UV index</text>`;
+    for (const v of most > 8 ? [0, 3, 6, 9, 12] : [0, 1, 2, 3, 4, 6].filter((q) => most > 5 ? q % 2 === 0 : q < 5)) {
+      if (v < most) s += `<line class="${v ? 'grid' : 'axis'}" x1="${left}" x2="${right}" y1="${y(v)}" y2="${y(v)}"/><text x="${left - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
+    }
+    s += `<path d="${curve}L${x(pts.at(-1)[0])} ${base}L${x(pts[0][0])} ${base}Z" fill="#f2a600" opacity="0.18"/><path d="${curve}" fill="none" stroke="#d28e05" stroke-width="2.5"/>`;
+    const every = (t1 - t0) / HOUR > 13 || W < 360 ? 3 : 2;
+    for (let t = t0; t <= t1; t += 900) {
+      const hour = this._hourOf(t);
+      if (hour % every === 0 && x(t) > left + 6 && x(t) < right - 10) s += `<text x="${x(t)}" y="${base + 15}" text-anchor="middle">${hour === 12 ? 'Noon' : html(this._hourName(t))}</text>`;
+    }
+    const sunset = d.day.sunset ?? lit.at(-1)[0];
+    SKIN.forEach(([name, tone], i) => {
+      const chosen = i + 1 === skin;
+      const ry = base + 22 + i * rowH;
+      const time = uvBurn(d, i + 1, start);
+      const to = x(time == null ? Math.max(start, Math.min(sunset, t1)) : start + time);
+      const from = x(clamp(start, t0, t1));
+      if (chosen) s += `<rect x="1" y="${ry}" width="${W - 2}" height="${rowH - 1}" rx="7" fill="var(--secondary-background-color, #eee)"/>`;
+      s += `<text class="${chosen ? 'strong' : ''}" x="${left - 8}" y="${ry + 17}" text-anchor="end">${name}</text>
+        <rect x="${from}" y="${ry + 6}" width="${Math.max(3, to - from)}" height="14" rx="4" fill="${tone}" stroke="var(--secondary-text-color)" stroke-width="1" ${time == null ? 'opacity="0.55" stroke-dasharray="3 3"' : ''}/>`;
+      if (time != null) s += `<circle cx="${to}" cy="${ry + 13}" r="4.5" fill="#d0342c" stroke="var(--card-background-color, #fff)" stroke-width="1.5"/>`;
+      const text = time == null ? 'not before sunset' : span(time);
+      const wide = text.length * 6 + 10;
+      const after = to + wide < W;
+      const before = from - wide > left;
+      // Beside the bar if there is room, otherwise on it.
+      s += `<text class="${chosen ? 'strong' : ''}" x="${after ? to + 9 : before ? from - 6 : to - 10}" y="${ry + 17}" text-anchor="${after ? 'start' : 'end'}" ${after || before ? '' : `style="fill:${i < 3 ? '#141414' : '#fff'};font-weight:500"`}>${text}</text>`;
+    });
+    const sx = x(clamp(start, t0, t1));
+    s += `<line x1="${sx}" x2="${sx}" y1="18" y2="${H}" stroke="#f47230" stroke-width="2"/><circle cx="${sx}" cy="${y(uv(start))}" r="6" fill="#f47230" stroke="var(--card-background-color, #fff)" stroke-width="2"/>`;
+    const label = this._start == null && up ? `Now ${this._clock(now)}` : this._clock(start);
+    const w = label.length * 6.4 + 12;
+    const lx = clamp(sx - w / 2, 1, W - w - 1);
+    s += `<rect x="${lx}" y="0" width="${w}" height="19" rx="4" fill="#a8431a"/><text x="${lx + w / 2}" y="13.5" text-anchor="middle" style="fill:#fff;font-weight:500;font-size:12px">${html(label)}</text>`;
+
+    const time = uvBurn(d, skin, start);
+    const [name, , words] = SKIN[skin - 1];
+    const tones = SKIN.map(([, tone], i) => `${tone} ${(i * 100) / 6}% ${((i + 1) * 100) / 6}%`).join(',');
+    const clouds = c.some((p) => p[3] != null && p[1] > 0);
+    return `<div class="row"><div><div class="label" style="margin:0 4px">Type ${name}, in the sun from ${html(this._clock(start))}</div>
+      <div class="big" aria-live="polite">${time == null ? 'Not before sunset' : span(time)}</div>
+      <div class="label" style="margin:0 4px">${time == null ? 'The UV is too weak for the rest of the day' : `Enough UV to redden the skin by ${html(this._clock(start + time))}. It shows hours later.`}</div></div>
+      ${this._start == null ? '' : `<button data-act="now">${up ? 'Now' : 'Reset'}</button>`}</div>
+      <div class="skin"><input type="range" min="1" max="6" step="1" value="${skin}" aria-label="Skin type" aria-valuetext="Type ${name}: ${words}" style="background:linear-gradient(to right,${tones}) border-box">
+      <div class="types">${SKIN.map(([n], i) => (i + 1 === skin ? `<b>${n}</b>` : `<span>${n}</span>`)).join('')}</div></div>
+      <div class="tip" style="margin-bottom:10px">${words}. Slide to change.</div>
+      <svg data-drag="start" viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Time to sunburn for each skin type">${s}</svg>
+      <div class="tip">Drag across the chart to start at another time.</div>
+      <div class="note">${clouds ? 'Uses the cloud forecast.' : 'For a clear sky.'} A rough estimate for skin without sunscreen, not medical advice. People of one type differ, water, sand and snow shorten the time, and UV harms every skin type before it shows.</div>`;
   }
 
   getCardSize() { return 9; }
@@ -654,6 +861,7 @@ for (const [type, element, name, description] of [
   ['earth-universe-tide-card', TideCard, 'Earth & Universe: Tides', 'The tide curve for the station nearest home'],
   ['earth-universe-current-card', CurrentCard, 'Earth & Universe: Tidal current', 'Flood, ebb and slack water at the nearest station'],
   ['earth-universe-sky-card', SkyCard, 'Earth & Universe: Night sky', 'Tonight’s Moon and planets, and what is coming up'],
+  ['earth-universe-burn-card', BurnCard, 'Earth & Universe: Time to sunburn', 'How long each skin type can be in today’s sun'],
   ['earth-universe-sun-card', SunCard, 'Earth & Universe: Sunlight', 'UV through the day and daylight through the year'],
 ]) {
   if (!customElements.get(type)) customElements.define(type, element);

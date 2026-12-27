@@ -13,7 +13,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import DEGREE, PERCENTAGE, UnitOfIrradiance, UnitOfLength, UnitOfSpeed, UnitOfTime
+from homeassistant.const import DEGREE, LIGHT_LUX, PERCENTAGE, UnitOfIrradiance, UnitOfLength, UnitOfSpeed, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
@@ -91,6 +91,16 @@ TIDES = (
         suggested_display_precision=1, value=LOW["height"],
     ),
 )
+def _pool(c: EarthCoordinator) -> Any:
+    now = dt_util.utcnow().timestamp()
+    return next((low for low in c.pools if low.time > now), None)
+
+
+POOLS = EarthSensorDescription(
+    key="tide_pools", translation_key="tide_pools", device="tides", device_class=SensorDeviceClass.TIMESTAMP,
+    value=lambda c: _time(low.time) if (low := _pool(c)) else None,
+    more=lambda c: {"height_m": round(low.height, 2)} if (low := _pool(c)) else {},
+)
 PRESSURE = EarthSensorDescription(
     key="tide_pressure", translation_key="tide_pressure", device="tides",
     device_class=SensorDeviceClass.DISTANCE, native_unit_of_measurement=UnitOfLength.METERS,
@@ -160,6 +170,7 @@ def _planet(name: str) -> EarthSensorDescription:
         more=lambda c: {
             **{k: c.data["planets"][name][k] for k in ("azimuth", "magnitude", "constellation")},
             "rises": _time(c.data["planets"][name]["rise"]), "sets": _time(c.data["planets"][name]["set"]),
+            "highest": _time(c.data["planets"][name]["highest"]),
         },
     )
 
@@ -205,7 +216,14 @@ SKY = (
         more=lambda c: {
             **{k: c.data["moon"][k] for k in ("altitude", "azimuth", "constellation", "age", "waxing", "distance_km")},
             "next_new": _time(c.data["moon"]["next_new"]), "next_full": _time(c.data["moon"]["next_full"]),
+            "next_first_quarter": _time(c.data["moon"]["next_first"]),
+            "next_last_quarter": _time(c.data["moon"]["next_last"]), "highest": _time(c.data["moon"]["highest"]),
         },
+    ),
+    EarthSensorDescription(
+        key="moonlight", translation_key="moonlight", device="sky", device_class=SensorDeviceClass.ILLUMINANCE,
+        native_unit_of_measurement=LIGHT_LUX, suggested_display_precision=2,
+        value=lambda c: round(c.data["moon"]["light"], 2),
     ),
     EarthSensorDescription(
         key="moonrise", translation_key="moonrise", device="sky", device_class=SensorDeviceClass.TIMESTAMP,
@@ -234,6 +252,26 @@ NIGHT_CLOUD = EarthSensorDescription(
 )
 
 SUN = (
+    EarthSensorDescription(
+        key="daylight", translation_key="daylight", device="sun", device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.HOURS, suggested_display_precision=2,
+        value=lambda c: None if (long := c.data["day"]["length"]) is None else round(long / 3600, 3),
+        more=lambda c: {
+            "minutes_more_than_yesterday": None if (more := c.data["day"]["change"]) is None else round(more / 60, 1),
+            **{name: _time(c.data["day"][name]) for name in (
+                "astronomical_start", "nautical_start", "civil_start", "sunrise", "sunset", "civil_end",
+                "nautical_end", "astronomical_end")},
+        },
+    ),
+    EarthSensorDescription(
+        key="solar_noon", translation_key="solar_noon", device="sun", device_class=SensorDeviceClass.TIMESTAMP,
+        value=lambda c: _time(c.data["day"]["noon"]),
+    ),
+    EarthSensorDescription(
+        key="golden_hour", translation_key="golden_hour", device="sun", device_class=SensorDeviceClass.TIMESTAMP,
+        value=lambda c: _time(golden[0]) if (golden := c.data["day"]["golden"]) else None,
+        more=lambda c: {"until": _time(golden[1])} if (golden := c.data["day"]["golden"]) else {},
+    ),
     EarthSensorDescription(
         key="uv_clear", translation_key="uv_clear", device="sun", state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=1, value=lambda c: c.data["uv_clear"],
@@ -273,6 +311,8 @@ async def async_setup_entry(
     wanted = [*SKY, *SUN]
     if coordinator.station is not None:
         wanted += TIDES
+        if coordinator.pools:
+            wanted.append(POOLS)
     if coordinator.current_station is not None:
         wanted += CURRENTS
     if coordinator.weather:

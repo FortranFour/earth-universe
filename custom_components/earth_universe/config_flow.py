@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 from typing import Any
+from zoneinfo import available_timezones
 
 import voluptuous as vol
 
 from homeassistant.components.weather import WeatherEntityFeature
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.const import CONF_LATITUDE, CONF_LOCATION, CONF_LONGITUDE, CONF_NAME, CONF_TIME_ZONE
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.selector import (
     EntitySelector,
     EntitySelectorConfig,
+    LocationSelector,
+    LocationSelectorConfig,
     SelectOptionDict,
     SelectSelector,
     SelectSelectorConfig,
@@ -43,7 +47,9 @@ def _likely_weather(hass: HomeAssistant) -> str | None:
     return None
 
 
-async def _schema(hass: HomeAssistant, options: dict[str, Any], first: bool) -> vol.Schema:
+async def _schema(
+    hass: HomeAssistant, options: dict[str, Any], first: bool, latitude: float, longitude: float
+) -> vol.Schema:
     unit = hass.config.units.length_unit
     long_unit = "km" if unit in ("km", "m") else "mi"
 
@@ -53,7 +59,7 @@ async def _schema(hass: HomeAssistant, options: dict[str, Any], first: bool) -> 
     async def pick(option: str, reach: float, *file: str) -> SelectSelector:
         """The closest stations to choose from, with what automatic would take."""
         stations = await hass.async_add_executor_job(
-            nearby, hass.config.latitude, hass.config.longitude, 25, *file
+            nearby, latitude, longitude, 25, *file
         )
         first = stations[0]
         automatic = f"Automatic: {first['name']} ({away(first['km'])})"
@@ -88,15 +94,56 @@ async def _schema(hass: HomeAssistant, options: dict[str, Any], first: bool) -> 
 
 
 class EarthConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Setting it up."""
+    """Setting it up: home first, then any other places."""
 
     VERSION = 1
 
+    def __init__(self) -> None:
+        self._name = "Earth & Universe"
+        self._data: dict[str, Any] = {}
+
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Home needs no answers. Once it is there, this adds another place."""
+        if any(CONF_LOCATION not in entry.data for entry in self._async_current_entries()):
+            return await self.async_step_place()
+        return await self.async_step_choices(user_input)
+
+    async def async_step_place(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Somewhere else."""
+        if user_input is not None:
+            self._name = user_input[CONF_NAME]
+            self._data = {
+                CONF_LOCATION: {key: user_input[CONF_LOCATION][key] for key in (CONF_LATITUDE, CONF_LONGITUDE)},
+                CONF_TIME_ZONE: user_input[CONF_TIME_ZONE],
+            }
+            return await self.async_step_choices()
+        home = {CONF_LATITUDE: self.hass.config.latitude, CONF_LONGITUDE: self.hass.config.longitude}
+        zones = sorted(await self.hass.async_add_executor_job(available_timezones))
+        return self.async_show_form(
+            step_id="place",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_NAME): str,
+                    vol.Required(CONF_LOCATION, default=home): LocationSelector(LocationSelectorConfig(radius=False)),
+                    vol.Required(CONF_TIME_ZONE, default=self.hass.config.time_zone): SelectSelector(
+                        SelectSelectorConfig(options=zones, mode=SelectSelectorMode.DROPDOWN)
+                    ),
+                }
+            ),
+        )
+
+    async def async_step_choices(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Everything is filled in already; the choices can be left as they are."""
         if user_input is not None:
-            return self.async_create_entry(title="Earth & Universe", data={}, options=user_input)
-        return self.async_show_form(step_id="user", data_schema=await _schema(self.hass, {}, True))
+            return self.async_create_entry(title=self._name, data=self._data, options=user_input)
+        place = self._data.get(CONF_LOCATION) or {
+            CONF_LATITUDE: self.hass.config.latitude, CONF_LONGITUDE: self.hass.config.longitude
+        }
+        # Home's weather says nothing about another place.
+        schema = await _schema(
+            self.hass, {}, not self._data, place[CONF_LATITUDE], place[CONF_LONGITUDE]
+        )
+        return self.async_show_form(step_id="choices", data_schema=schema)
 
     @staticmethod
     @callback
@@ -112,6 +159,10 @@ class EarthOptionsFlow(OptionsFlow):
         """The same choices."""
         if user_input is not None:
             return self.async_create_entry(data=user_input)
-        return self.async_show_form(
-            step_id="init", data_schema=await _schema(self.hass, dict(self.config_entry.options), False)
+        place = self.config_entry.data.get(CONF_LOCATION) or {
+            CONF_LATITUDE: self.hass.config.latitude, CONF_LONGITUDE: self.hass.config.longitude
+        }
+        schema = await _schema(
+            self.hass, dict(self.config_entry.options), False, place[CONF_LATITUDE], place[CONF_LONGITUDE]
         )
+        return self.async_show_form(step_id="init", data_schema=schema)

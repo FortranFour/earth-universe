@@ -2,15 +2,20 @@
 
 import json
 import os
-from datetime import timedelta
+from datetime import date, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
+from astral import LocationInfo
+from astral.sun import sun as astral_sun
 from homeassistant.core import SupportsResponse
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.earth_universe import sun
 from custom_components.earth_universe.const import DOMAIN
+from custom_components.earth_universe.sky import Sky
 
 NOW = "2026-12-27 15:30:00+00:00"
 
@@ -107,8 +112,10 @@ async def test_cards_and_calendar(home, hass_ws_client):
         answer = await client.receive_json()
         assert answer["success"], answer
         out[card] = answer["result"]
-    assert len(out["tide"]["heights"]) == 385
+    assert len(out["tide"]["heights"]) == 769
     assert out["sky"]["events"][0]["time"] > out["sky"]["now"]
+    assert out["tide"]["home"] and out["tide"]["zone"] == "America/Los_Angeles"
+    assert len(out["sky"]["month"]) == 35 and {"new", "first", "full", "last"} <= {day[3] for day in out["sky"]["month"]}
     assert out["sun"]["year"][0][1] < out["sun"]["year"][0][2]
     if folder := os.environ.get("CARD_DATA"):
         json.dump(out, open(f"{folder}/cards.json", "w"))
@@ -129,6 +136,64 @@ async def test_anywhere(home, lat, lon, station):
         assert entry.runtime_data.station.distance < 100
     c = entry.runtime_data
     c.sky_card(), c.sun_card(), c.tide_card(), c.current_card()
+
+
+async def test_the_day(home):
+    """In order, and within two minutes of Home Assistant's own Sun."""
+    entry = await start(home)
+    day = entry.runtime_data.data["day"]
+    place = LocationInfo(latitude=32.867, longitude=-117.257).observer
+    for name, theirs in astral_sun(place, date=date(2026, 12, 27), tzinfo=ZoneInfo("America/Los_Angeles")).items():
+        ours = {"dawn": "civil_start", "dusk": "civil_end"}.get(name, name)
+        assert abs(day[ours] - theirs.timestamp()) < 120, name
+    assert day["astronomical_start"] < day["nautical_start"] < day["civil_start"] < day["sunrise"] < day["golden_start"]
+    assert day["golden_end"] < day["sunset"] < day["blue_end"] < day["civil_end"] < day["astronomical_end"]
+    assert float(home.states.get("sensor.sunlight_daylight_today").state) == pytest.approx(10.0, abs=0.03)
+    assert home.states.get("sensor.sunlight_next_golden_hour").state != "unknown"
+
+
+async def test_very_low_tides(home):
+    entry = await start(home)
+    pools = entry.runtime_data.pools
+    assert pools and all(low.height < -0.1 for low in pools)
+    assert home.states.get("sensor.tides_next_very_low_tide").attributes["height_m"] < 0
+    events = await home.services.async_call(
+        "calendar", "get_events", {"entity_id": "calendar.tides_very_low_tides", "duration": {"days": 40}},
+        blocking=True, return_response=True)
+    assert all(" ft" in e["summary"] for e in events["calendar.tides_very_low_tides"]["events"])
+
+
+async def test_another_place(home, hass_ws_client):
+    await start(home)
+    result = await home.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+    assert result["step_id"] == "place"
+    result = await home.config_entries.flow.async_configure(result["flow_id"], {
+        "name": "Honolulu", "location": {"latitude": 21.307, "longitude": -157.867}, "time_zone": "Pacific/Honolulu"})
+    result = await home.config_entries.flow.async_configure(result["flow_id"], result["data_schema"]({}))
+    await home.async_block_till_done()
+    entry = result["result"]
+    assert entry.runtime_data.station.name.startswith("Honolulu")
+    assert home.states.get("sensor.honolulu_tides_height") is not None
+    client = await hass_ws_client(home)
+    for i, (place, zone) in enumerate((({}, "America/Los_Angeles"), ({"place": entry.entry_id}, "Pacific/Honolulu")), 1):
+        await client.send_json({"id": i, "type": "earth_universe/card", "card": "sun", **place})
+        data = (await client.receive_json())["result"]
+        assert data["zone"] == zone
+        assert 11 <= dt_util.utc_from_timestamp(data["day"]["noon"]).astimezone(ZoneInfo(zone)).hour <= 12
+
+
+def test_sunburn():
+    """At a steady UV index of 8, type II takes 250 / (8 x 0.025) seconds."""
+    flat = [[i * 900.0, 8.0, 0, None, None] for i in range(20)]
+    assert sun.burn_minutes(flat, 100, 2) == 21
+    assert sun.burn_minutes([[t, 0.1, 0, None, None] for t, *_ in flat], 0, 1) is None
+
+
+def test_moonlight():
+    """A full Moon high up gives a quarter to a third of a lux; a new one none."""
+    sky = Sky(32.867, -117.257, 5)
+    full = sky.next_transit("Moon", 1798060000)
+    assert 0.15 < sky.moonlight(full) < 0.35
 
 
 async def test_unload(home):

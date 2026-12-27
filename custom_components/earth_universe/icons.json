@@ -111,11 +111,29 @@
       },
       "next_ebb_speed": {
         "default": "mdi:speedometer"
+      },
+      "tide_pools": {
+        "default": "mdi:jellyfish-outline"
+      },
+      "moonlight": {
+        "default": "mdi:brightness-3"
+      },
+      "daylight": {
+        "default": "mdi:sun-clock"
+      },
+      "solar_noon": {
+        "default": "mdi:weather-sunny"
+      },
+      "golden_hour": {
+        "default": "mdi:weather-sunset"
       }
     },
     "calendar": {
       "sky_events": {
         "default": "mdi:calendar-star"
+      },
+      "tide_pools": {
+        "default": "mdi:jellyfish-outline"
       }
     }
   }

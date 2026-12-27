@@ -16,7 +16,7 @@ server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(
 threading.Thread(target=server.serve_forever, daemon=True).start()
 NOW = json.load(open("dev/cards.json"))["sky"]["now"]
 OUT = sys.argv[1] if len(sys.argv) > 1 else None
-ALL = "['earth-universe-tide-card','earth-universe-sky-card','earth-universe-sun-card','earth-universe-current-card']"
+ALL = "['earth-universe-tide-card','earth-universe-sky-card','earth-universe-sun-card','earth-universe-current-card','earth-universe-burn-card']"
 failed = []
 
 
@@ -35,7 +35,7 @@ with sync_playwright() as p:
         ("dark", "true", 330, NOW + 14 * 3600, "America/Los_Angeles", "mi"),
         ("metric", "false", 450, NOW + 4 * 3600, "Europe/Paris", "km"),
     ):
-        page = browser.new_page(viewport={"width": 4 * width + 80, "height": 1080}, device_scale_factor=1.4)
+        page = browser.new_page(viewport={"width": 5 * width + 90, "height": 1180}, device_scale_factor=1.4)
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.clock.set_fixed_time(at)
         page.goto(f"http://127.0.0.1:{server.server_port}/dev/harness.html")
@@ -58,7 +58,52 @@ with sync_playwright() as p:
             check(f"{name}: touch {chart}", tips, lambda t: want in t)
             if name == "light":
                 print("     ", tips)
+        burn = "page.children[4].shadowRoot"
+        page.evaluate(f"(()=>{{const i={burn}.querySelector('input');i.value=1;i.dispatchEvent(new Event('input',{{bubbles:true}}))}})()")
+        first = page.evaluate(f"{burn}.querySelector('.big').textContent")
+        page.evaluate(f"{burn}.querySelector('input').focus()")
+        page.keyboard.press("ArrowRight")
+        check(f"{name}: skin slider by keyboard", page.evaluate(f"{burn}.querySelector('.label').textContent"), lambda t: t.startswith("Type II,"))
+        box = page.evaluate(f"(()=>{{const b={burn}.querySelector('svg').getBoundingClientRect();return [b.x,b.y,b.width]}})()")
+        page.mouse.move(box[0] + box[2] * 0.3, box[1] + 60)
+        page.mouse.down()
+        page.mouse.move(box[0] + box[2] * 0.45, box[1] + 60, steps=5)
+        page.mouse.up()
+        dragged = page.evaluate(f"{burn}.querySelector('.big').textContent")
+        check(f"{name}: start time dragged", page.evaluate(f"!!{burn}.querySelector('button')"), True)
+        if name == "light":
+            print("     ", first, "->", dragged)
+        for card, act in ((0, "week"), (1, "month")):
+            page.evaluate(f"page.children[{card}].shadowRoot.querySelector('button[data-act={act}]').click()")
+        check(f"{name}: labels inside, opened", page.evaluate(overflow), [])
         if OUT:
-            page.screenshot(path=f"{OUT}/{name}-touched.png")
+            page.screenshot(path=f"{OUT}/{name}-touched.png", full_page=True)
+    # A finger, on a phone.
+    page = browser.new_context(viewport={"width": 390, "height": 900}, has_touch=True, is_mobile=True, device_scale_factor=2).new_page()
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.clock.install(time=NOW + 4 * 3600)
+    page.goto(f"http://127.0.0.1:{server.server_port}/dev/harness.html")
+    page.evaluate("make(['earth-universe-burn-card','earth-universe-tide-card'],false,370); page.style.flexDirection='column'")
+    page.clock.run_for(500)
+    finger = page.context.new_cdp_session(page)
+
+    def swipe(card, begin, end):
+        b = page.evaluate(f"(()=>{{const b=page.children[{card}].shadowRoot.querySelector('svg[data-drag]').getBoundingClientRect();return [b.x,b.y,b.width]}})()")
+        for i in range(9):
+            at = [{"x": b[0] + b[2] * (begin + (end - begin) * i / 8), "y": b[1] + 70}]
+            finger.send("Input.dispatchTouchEvent", {"type": "touchMove" if i else "touchStart", "touchPoints": at})
+        finger.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+
+    if OUT:
+        page.screenshot(path=f"{OUT}/phone.png", full_page=True)
+    chip = "page.children[0].shadowRoot.querySelector('.label').textContent"
+    before = page.evaluate(chip)
+    swipe(0, 0.5, 0.3)
+    check("phone: finger moves the start time", page.evaluate(chip), lambda t: t != before)
+    swipe(1, 0.3, 0.7)
+    tip = "page.children[1].shadowRoot.querySelector('.tip').textContent"
+    check("phone: reading stays after the finger lifts", page.evaluate(tip), lambda t: "% max" in t)
+    page.clock.run_for(6000)
+    check("phone: and then goes", page.evaluate(tip), lambda t: "Touch the curve" in t)
     check("no script errors", errors, [])
 sys.exit(bool(failed))

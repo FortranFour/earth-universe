@@ -23,8 +23,8 @@ class EarthEntity(CoordinatorEntity[EarthCoordinator]):
         station = {"tides": coordinator.station, "currents": coordinator.current_station}.get(device)
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, f"{entry_id}_{device}")},
-            name=DEVICES[device],
+            name=DEVICES[device] if coordinator.home else f"{coordinator.config_entry.title} {DEVICES[device].lower()}",
             manufacturer="Earth & Universe",
-            model=station.name if station else "Calculated for home",
+            model=station.name if station else "Calculated from the location",
             entry_type=DeviceEntryType.SERVICE,
         )

@@ -2,14 +2,15 @@
 
 Tides, the night sky and sunlight for Home Assistant, **calculated on your own server** from your home location. No account, no key, no cloud.
 
-![The four cards](docs/cards.png)
+![The five cards](docs/cards.png)
 
 | | What you get |
 | --- | --- |
-| **Tides** | The tide curve, highs and lows, from 6,125 stations in 127 countries. The closest one within 100 km is chosen for you. |
+| **Tides** | The tide curve, highs and lows, from 6,125 stations in 127 countries. The closest one within 100 km is chosen for you. Also the week ahead, and very low tides in daylight, for tide pools. |
 | **Tidal currents** | When the water runs in, turns and runs out, and how fast, from 2,561 stations in US waters. The closest one within 25 km is chosen for you. |
-| **Night sky** | Where the Moon and planets are tonight and when they are up; meteor showers, eclipses and close pairings seen from your home; a calendar of them all. |
-| **Sunlight** | The UV index and solar power under a clear sky, time to sunburn, and daylight through the year. |
+| **Night sky** | Where the Moon and planets are tonight and when they are up; meteor showers, eclipses and close pairings seen from your home; a calendar of them all; five weeks of the Moon. |
+| **Sunlight** | The UV index and solar power under a clear sky, twilight, golden hour, and daylight through the year. |
+| **Time to sunburn** | A slider over the six skin types of the Fitzpatrick scale, and how long each can be in today's sun. Drag the start time to see how much the hour matters. |
 
 If you choose a weather entity, clouds are added to the night sky, UV and solar power, and air pressure to the tides. That part is as local as your weather is; the rest needs no network at all.
 
@@ -17,14 +18,16 @@ If you choose a weather entity, clouds are added to the night sky, UV and solar 
 
 1. In the Marketplace (HACS), add `https://github.com/FortranFour/earth-universe` as a custom repository of type *Integration*, download it and restart Home Assistant.
 2. *Settings → Devices & services → Add integration → Earth & Universe*. Everything is filled in from your home location; press *Submit*.
-3. Add the cards to a dashboard: *Earth & Universe: Tides*, *Tidal current*, *Night sky* and *Sunlight*.
+3. Add the cards to a dashboard: *Earth & Universe: Tides*, *Tidal current*, *Night sky*, *Sunlight* and *Time to sunburn*.
 
 ```yaml
-type: custom:earth-universe-tide-card   # or earth-universe-current-card, -sky-card, -sun-card
+type: custom:earth-universe-tide-card   # or earth-universe-current-card, -sky-card, -sun-card, -burn-card
 title: Tides                            # leave empty for no title
 ```
 
 The sky card also takes `events`, how many coming events to list (6).
+
+**Another place**, such as a holiday home: add the integration again and choose the location and its time zone. Each card then has a *Place* choice.
 
 ## How good is it?
 
@@ -33,7 +36,9 @@ The sky card also takes `events`, how many coming events to list (6).
 - Storms, wind and river flow are not in any of these predictions.
 - **Positions and eclipses** come from [PyEphem](https://rhodesmill.org/pyephem/), normally good to about a minute for rising and setting.
 - **UV and solar power** are for a cloudless day with typical ozone. Real values are often lower. The clouds are an estimate.
-- **Time to sunburn** is a rough guide for unprotected skin, not medical advice.
+- **Moonlight** is for a clear sky, after Krisciunas and Schaefer (1991).
+- **Meteor showers** are from the International Meteor Organization's 2027 calendar.
+- **Time to sunburn** follows the UV through the day, with the forecast clouds if there are any. It uses doses toward the low end of [published ranges](https://pmc.ncbi.nlm.nih.gov/articles/PMC7379718/) for each skin type, so it leans short. It is a rough guide for skin without sunscreen, not medical advice. People of one type differ, and UV harms every skin type before it shows.
 
 **Do not use the tides or currents for navigation.** For an eclipse of the Sun, use eclipse glasses.
 

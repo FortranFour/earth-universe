@@ -9,6 +9,7 @@ from typing import Any
 
 from homeassistant.components.weather import DOMAIN as WEATHER_DOMAIN, WeatherEntityFeature
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import CONF_LATITUDE, CONF_LOCATION, CONF_LONGITUDE, CONF_TIME_ZONE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
@@ -30,7 +31,7 @@ from .const import (
 )
 from .currents import EBB, FLOOD, SLACK, CurrentModel, CurrentStation, load_current
 from .sky import FAINT_PLANETS, PLANETS, Event, Sky
-from .tides import Station, TideModel, load_station
+from .tides import Station, TideModel, Turn, load_station
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -48,9 +49,13 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def __init__(self, hass: HomeAssistant, entry: EarthConfigEntry) -> None:
         super().__init__(hass, _LOGGER, config_entry=entry, name=DOMAIN, update_interval=timedelta(minutes=5))
-        self.latitude = hass.config.latitude
-        self.longitude = hass.config.longitude
-        self.elevation = float(hass.config.elevation or 0)
+        # An entry without a place of its own follows Home Assistant's home.
+        place = entry.data.get(CONF_LOCATION)
+        self.home = place is None
+        self.latitude = hass.config.latitude if self.home else place[CONF_LATITUDE]
+        self.longitude = hass.config.longitude if self.home else place[CONF_LONGITUDE]
+        self.elevation = float(hass.config.elevation or 0) if self.home else 0.0
+        self.zone = dt_util.get_default_time_zone()
         self.sky = Sky(self.latitude, self.longitude, self.elevation)
         self.skin = int(entry.options.get(CONF_SKIN, DEFAULT_SKIN))
         self.weather: str | None = entry.options.get(CONF_WEATHER)
@@ -59,11 +64,14 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.current_station: CurrentStation | None = None
         self.current: CurrentModel | None = None
         self.events: list[Event] = []
+        self.pools: list[Turn] = []
         self.clouds: list[tuple[float, float]] = []
         self._events_on: Any = None
         self._forecast_at = 0.0
 
     async def _async_setup(self) -> None:
+        if name := self.config_entry.data.get(CONF_TIME_ZONE):
+            self.zone = await dt_util.async_get_time_zone(name) or self.zone
         self.station = await self._async_station(CONF_STATION, load_station, TIDE_REACH_KM)
         self.current_station = await self._async_station(CONF_CURRENT, load_current, CURRENT_REACH_KM)
 
@@ -135,10 +143,20 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     # -- off the event loop from here on -----------------------------------------------
 
+    def _local(self, when: float) -> datetime:
+        """The time there."""
+        return datetime.fromtimestamp(when, self.zone)
+
+    def _midnight(self, now: float) -> float:
+        """When today began there."""
+        return self._local(now).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+
     def _calculate(self, now: float, pressure: float | None, cloud: float | None) -> dict[str, Any]:
-        today = dt_util.now().date()
+        midnight = self._midnight(now)
+        today = self._local(now).date()
         if self._events_on != today:
             self.events = self.sky.events(now - DAY)
+            self.pools = self._tide_pools(now)
             self._events_on = today
         night = self.sky.night(now)
         planets = {}
@@ -147,20 +165,22 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 **self.sky.position(name, now),
                 "rise": self.sky.next_rise(name, now),
                 "set": self.sky.next_set(name, now),
+                "highest": self.sky.next_transit(name, now),
             }
         sun_altitude = self.sky.altitude("Sun", now)
         moon = self.sky.moon(now)
-        moon |= {"rise": self.sky.next_rise("Moon", now), "set": self.sky.next_set("Moon", now)}
+        moon |= {"rise": self.sky.next_rise("Moon", now), "set": self.sky.next_set("Moon", now),
+                 "highest": self.sky.next_transit("Moon", now)}
         day = today.timetuple().tm_yday
         clear = sun.uv_index(sun_altitude, self.latitude, self.longitude, self.elevation, day)
         power = sun.solar_power(sun_altitude)
         uv_through, power_through = sun.cloud_factor(cloud) if cloud is not None else (None, None)
         index = clear if uv_through is None else clear * uv_through
-        midnight = dt_util.start_of_local_day().timestamp()
         curve = self.uv_curve(midnight)
         data: dict[str, Any] = {
             "now": now,
             "night": night,
+            "day": self._day(midnight, now),
             "planets": planets,
             "moon": moon,
             "sun_altitude": sun_altitude,
@@ -170,7 +190,7 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "uv_peak": round(max(point[1] for point in curve), 1),
             "power_clear": round(power),
             "power": round(power if power_through is None else power * power_through),
-            "burn": {skin: sun.burn_minutes(index, skin) for skin in sun.BURN_DOSE},
+            "burn": {skin: sun.burn_minutes(curve, now, skin) if index > 0 else None for skin in sun.BURN_DOSE},
             "night_cloud": self._night_cloud(night),
         }
         if self.station is not None:
@@ -178,6 +198,32 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self.current_station is not None:
             data["current"] = self._current(now)
         return data
+
+    def _day(self, midnight: float, now: float) -> dict[str, Any]:
+        """Today's Sun, and how the day compares with yesterday's."""
+        day = self.sky.day(midnight + DAY / 2)
+        before = self.sky.day(midnight - DAY / 2)
+
+        def length(of: dict[str, float | None]) -> float | None:
+            return None if of["sunrise"] is None or of["sunset"] is None else of["sunset"] - of["sunrise"]
+
+        long, was = length(day), length(before)
+        tomorrow = self.sky.day(midnight + 1.5 * DAY)
+        golden = next(
+            ((a, b) for a, b in (
+                (day["blue_start"], day["golden_start"]), (day["golden_end"], day["blue_end"]),
+                (tomorrow["blue_start"], tomorrow["golden_start"]),
+            ) if a is not None and b is not None and b > now),
+            None,
+        )
+        return {**day, "length": long, "change": None if long is None or was is None else long - was, "golden": golden}
+
+    def _tide_pools(self, now: float) -> list[Turn]:
+        """The lowest lows of the next two months that fall in daylight."""
+        if self.station is None:
+            return []
+        model = TideModel(self.station, now, now + 60 * DAY)
+        return [low for low in model.lowest_lows() if self.sky.altitude("Sun", low.time) > -3]
 
     def _night_cloud(self, night: dict[str, float | None]) -> int | None:
         start, end = night["dark"] or night["sunset"], night["dawn"] or night["sunrise"]
@@ -187,8 +233,8 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return round(sum(covers) / len(covers)) if covers else None
 
     def _tide(self, now: float, pressure: float | None) -> dict[str, Any]:
-        if self.tide is None or not self.tide.start + 1.5 * DAY < now < self.tide.end - 2.5 * DAY:
-            self.tide = TideModel(self.station, now - 2 * DAY, now + 4 * DAY)
+        if self.tide is None or not self.tide.start + 1.5 * DAY < now < self.tide.end - 7.5 * DAY:
+            self.tide = TideModel(self.station, now - 2 * DAY, now + 9 * DAY)
         model = self.tide
         height = model.height(now)
         ahead = [turn for turn in model.turns if turn.time > now]
@@ -226,7 +272,7 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def uv_curve(self, midnight: float) -> list[list[float]]:
         """The day's sunlight every 15 minutes: time, UV, watts, and both under the forecast clouds."""
-        day = datetime.fromtimestamp(midnight + DAY / 2, dt_util.get_default_time_zone()).timetuple().tm_yday
+        day = self._local(midnight + DAY / 2).timetuple().tm_yday
         out = []
         for i in range(97):
             when = midnight + i * 900
@@ -245,7 +291,7 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # -- for the cards -----------------------------------------------------------------
 
     def tide_card(self) -> dict[str, Any] | None:
-        """The curve from yesterday to three days ahead, every 15 minutes."""
+        """The curve from yesterday to a week ahead, every 15 minutes."""
         if self.station is None or self.tide is None:
             return None
         now = dt_util.utcnow().timestamp()
@@ -260,9 +306,10 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "free": station.free,
             "start": start,
             "step": 900,
-            "heights": [round(self.tide.height(start + i * 900), 3) for i in range(385)],
+            "heights": [round(self.tide.height(start + i * 900), 3) for i in range(769)],
             "turns": [[round(t.time), round(t.height, 3), t.high] for t in self.tide.turns
-                      if start <= t.time <= start + 384 * 900],
+                      if start <= t.time <= start + 768 * 900],
+            "pools": [[round(t.time), round(t.height, 3)] for t in self.pools if t.time > now][:3],
             "pressure_lift": (self.data or {}).get("tide", {}).get("pressure_lift"),
         }
 
@@ -305,6 +352,7 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "stars": self.sky.stars(view),
             "moon": (self.data or {}).get("moon"),
             "planets": (self.data or {}).get("planets"),
+            "month": self.sky.phases(self._week_start(), 35),
             "south": self.latitude < 0,
             "clouds": [[when, cover] for when, cover in self.clouds if start - 3600 <= when <= end + 3600],
             "night_cloud": (self.data or {}).get("night_cloud"),
@@ -312,9 +360,14 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                        for event in self.events if max(event.end, event.time) > now][:60],
         }
 
+    def _week_start(self) -> float:
+        """Noon on the last Sunday."""
+        noon = self._local(dt_util.utcnow().timestamp()).replace(hour=12, minute=0, second=0, microsecond=0)
+        return (noon - timedelta(days=(noon.weekday() + 1) % 7)).timestamp()
+
     def sun_card(self) -> dict[str, Any]:
         """Today's sunlight, and the length of the days through the year."""
-        midnight = dt_util.start_of_local_day().timestamp()
+        midnight = self._midnight(dt_util.utcnow().timestamp())
         noon = midnight + DAY / 2
         return {
             "curve": self.uv_curve(midnight),
@@ -325,8 +378,9 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "cloud": (self.data or {}).get("cloud"),
             "burn": (self.data or {}).get("burn"),
             "skin": self.skin,
-            "sunrise": self.sky.next_rise("Sun", midnight),
-            "sunset": self.sky.next_set("Sun", noon),
+            "doses": sun.BURN_DOSE,
+            "strength": sun.WATTS_PER_INDEX,
+            "day": (self.data or {}).get("day"),
             "year": self.sky.year(noon),
             "today": midnight,
         }

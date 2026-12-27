@@ -9,7 +9,10 @@ from __future__ import annotations
 
 from math import cos, exp, pi, radians, sin
 
-# UV dose that starts to redden unprotected skin, in joules per square metre.
+# Skin-reddening power of one step of the UV index, in watts per square metre.
+WATTS_PER_INDEX = 0.025
+# UV dose that starts to redden unprotected skin, in joules per square metre: toward the
+# low end of what is published for each skin type, to be careful.
 BURN_DOSE = {1: 200, 2: 250, 3: 300, 4: 450, 5: 600, 6: 1000}
 
 
@@ -48,8 +51,20 @@ def cloud_factor(cover: float) -> tuple[float, float]:
     return 1 - 0.69 * share**3.4, 1 - 0.75 * share**3.4
 
 
-def burn_minutes(index: float, skin: int) -> int | None:
-    """Roughly how many minutes until unprotected skin starts to redden; none if UV is weak."""
-    if index < 0.5:
-        return None
-    return round(BURN_DOSE[skin] / (index * 0.025) / 60)
+def burn_minutes(curve: list[list[float | None]], start: float, skin: int) -> int | None:
+    """Roughly how many minutes from then until unprotected skin starts to redden.
+
+    Follows the UV through the day, under the forecast clouds where there are any.
+    None if the Sun sets first."""
+    dose = 0.0
+    for a, b in zip(curve, curve[1:]):
+        if b[0] <= start:
+            continue
+        first, last = (p[1] if p[3] is None else p[3] for p in (a, b))
+        since = max(a[0], start)
+        begin = first + (last - first) * (since - a[0]) / (b[0] - a[0])
+        gained = (begin + last) / 2 * WATTS_PER_INDEX * (b[0] - since)
+        if gained and dose + gained >= BURN_DOSE[skin]:
+            return round((since - start + (b[0] - since) * (BURN_DOSE[skin] - dose) / gained) / 60)
+        dose += gained
+    return None

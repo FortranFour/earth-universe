@@ -20,19 +20,41 @@ FAINT_PLANETS = ("Uranus", "Neptune")
 EARTH_RADIUS = 6378.14
 
 # Yearly meteor showers: code, name, solar longitude of the peak (J2000), rate under
-# a perfect sky, radiant (right ascension and declination, degrees). After the
-# International Meteor Organization's working list.
+# a perfect sky, radiant (right ascension and declination, degrees). From the working
+# list in the International Meteor Organization's 2027 calendar, without the daytime
+# showers and those that only show up in some years.
 SHOWERS = (
     ("QUA", "Quadrantids", 283.15, 80, 230, 49),
+    ("GUM", "Gamma Ursae Minorids", 298.0, 3, 228, 67),
+    ("ACE", "Alpha Centaurids", 319.4, 6, 211, -58),
     ("LYR", "Lyrids", 32.32, 18, 271, 34),
     ("ETA", "Eta Aquariids", 45.5, 50, 338, -1),
-    ("SDA", "Southern Delta Aquariids", 127.6, 25, 340, -16),
-    ("PER", "Perseids", 140.0, 100, 48, 58),
+    ("ELY", "Eta Lyrids", 50.0, 3, 291, 43),
+    ("JPE", "July Pegasids", 108.0, 3, 347, 11),
+    ("GDR", "July Gamma Draconids", 125.13, 5, 280, 51),
+    ("CAP", "Alpha Capricornids", 128.0, 5, 307, -10),
+    ("SDA", "Southern Delta Aquariids", 128.0, 25, 340, -16),
+    ("ERI", "Eta Eridanids", 135.0, 3, 41, -11),
+    ("PER", "Perseids", 140.0, 110, 48, 58),
+    ("KCG", "Kappa Cygnids", 144.0, 3, 286, 59),
+    ("AUR", "Aurigids", 158.6, 6, 91, 39),
+    ("SPE", "September Epsilon Perseids", 166.7, 8, 48, 40),
+    ("SLY", "September Lyncids", 170.0, 3, 113, 56),
+    ("OCT", "October Camelopardalids", 192.58, 5, 164, 79),
+    ("DRA", "Draconids", 195.4, 5, 263, 56),
+    ("EGE", "Epsilon Geminids", 205.0, 3, 102, 27),
     ("ORI", "Orionids", 208.0, 20, 95, 16),
     ("STA", "Southern Taurids", 223.0, 7, 52, 15),
-    ("LEO", "Leonids", 235.27, 10, 152, 22),
+    ("NTA", "Northern Taurids", 230.0, 5, 58, 22),
+    ("LEO", "Leonids", 235.27, 15, 152, 22),
+    ("NOO", "November Orionids", 246.0, 3, 91, 16),
+    ("AND", "Andromedids", 254.0, 5, 25, 51),
+    ("PUP", "Puppid-Velids", 255.0, 10, 123, -45),
+    ("MON", "Monocerotids", 257.0, 3, 100, 8),
+    ("HYD", "Sigma Hydrids", 257.0, 7, 125, 2),
     ("GEM", "Geminids", 262.2, 150, 112, 33),
     ("URS", "Ursids", 270.7, 10, 217, 76),
+    ("COM", "Comae Berenicids", 271.0, 3, 164, 29),
 )
 
 
@@ -145,6 +167,59 @@ class Sky:
         """The next setting."""
         return self._next("next_setting", name, when, "-0:34", False)
 
+    def next_transit(self, name: str, when: float) -> float:
+        """When it next stands highest."""
+        return _seconds(self._observer(when, refraction=False).next_transit(getattr(ephem, name)()))
+
+    def day(self, noon: float) -> dict[str, float | None]:
+        """The Sun's day around one noon: each twilight, sunrise, highest point and sunset."""
+
+        def edges(horizon: str, centre: bool) -> tuple[float | None, float | None]:
+            return (
+                self._next("previous_rising", "Sun", noon, horizon, centre),
+                self._next("next_setting", "Sun", noon, horizon, centre),
+            )
+
+        out: dict[str, float | None] = {"noon": self.next_transit("Sun", noon - DAY / 4)}
+        for name, horizon in (("astronomical", "-18"), ("nautical", "-12"), ("civil", "-6"), ("blue", "-4"), ("golden", "6")):
+            out[f"{name}_start"], out[f"{name}_end"] = edges(horizon, True)
+        out["sunrise"], out["sunset"] = edges("-0:34", False)
+        for key, value in out.items():
+            # Around the poles the last sunrise can be weeks ago.
+            if value is not None and abs(value - noon) > 0.75 * DAY:
+                out[key] = None
+        return out
+
+    def moonlight(self, when: float) -> float:
+        """Light on the ground from the Moon in a clear sky, in lux.
+
+        After Krisciunas and Schaefer (1991): about 0.3 lux for a full Moon overhead."""
+        moon = self._body("Moon", when)
+        height = sin(moon.alt)
+        if height <= 0.02:
+            return 0.0
+        phase = 180.0 - degrees(moon.elong if moon.elong >= 0 else -moon.elong)
+        outside = 10.76 * 10 ** (-0.4 * (3.84 + 0.026 * phase + 4e-9 * phase**4))
+        return outside * height * 10 ** (-0.4 * 0.172 / height)
+
+    def phases(self, start: float, days: int) -> list[list[Any]]:
+        """The Moon day by day: time, percent lit, waxing, and the quarter if it is that day."""
+        marks = {}
+        for name, find in (
+            ("new", ephem.next_new_moon), ("first", ephem.next_first_quarter_moon),
+            ("full", ephem.next_full_moon), ("last", ephem.next_last_quarter_moon),
+        ):
+            at = start - DAY / 2
+            while (at := _seconds(find(_date(at)))) < start + (days - 0.5) * DAY:
+                marks[int((at - start + DAY / 2) // DAY)] = name
+                at += DAY
+        out = []
+        for i in range(days):
+            when = start + i * DAY
+            moon = ephem.Moon(_date(when))
+            out.append([when, round(moon.phase), float(moon.elong) > 0, marks.get(i)])
+        return out
+
     def night(self, when: float) -> dict[str, float | None]:
         """Tonight, or the night going on now: sunset to sunrise, and full darkness."""
         sun_up = self.altitude("Sun", when) > -0.57
@@ -171,6 +246,9 @@ class Sky:
             "age": round(date - previous, 1),
             "waxing": float(ephem.next_full_moon(date)) < float(ephem.next_new_moon(date)),
             "distance_km": round(float(moon.earth_distance) * ephem.meters_per_au / 1000),
+            "light": round(self.moonlight(when), 3),
+            "next_first": _seconds(ephem.next_first_quarter_moon(date)),
+            "next_last": _seconds(ephem.next_last_quarter_moon(date)),
             "next_new": _seconds(ephem.next_new_moon(date)),
             "next_full": _seconds(ephem.next_full_moon(date)),
         }
@@ -231,7 +309,7 @@ class Sky:
                 moon = self._body("Moon", when)
                 bright = round(moon.phase) if moon.alt > 0 else 0
                 seen = round(rate * sin(radians(height)))
-                if seen < 3:
+                if seen < 4:
                     continue
                 light = "no moonlight" if bright < 10 else f"moonlight in the way ({bright}% lit)" if bright > 45 else "some moonlight"
                 found.append(
@@ -466,11 +544,20 @@ class Sky:
         return {"at": when, "sidereal": round(degrees(place.sidereal_time()), 3), "latitude": self.latitude, "list": out}
 
     def year(self, start: float) -> list[list[float | None]]:
-        """Sunrise and sunset once a week for a year, for the daylight graph."""
+        """Once a week for a year: the day, sunrise, sunset, and where each twilight begins and ends."""
         out = []
         for week in range(53):
             noon = start + week * 7 * DAY
-            out.append([noon, self._next("previous_rising", "Sun", noon, "-0:34", False), self.next_set("Sun", noon)])
+            day = self.day(noon)
+            lowest = self.altitude("Sun", noon - DAY / 2)
+            row: list[float | None] = [noon]
+            for first, last, horizon in (
+                ("sunrise", "sunset", -0.83), ("civil_start", "civil_end", -6), ("astronomical_start", "astronomical_end", -18)
+            ):
+                # Never that low, even at midnight: it lasts the whole day.
+                always = (day[first] is None or day[last] is None) and lowest > horizon
+                row += [noon - DAY / 2, noon + DAY / 2] if always else [day[first], day[last]]
+            out.append(row)
         return out
 
 

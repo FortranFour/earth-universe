@@ -50,6 +50,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: EarthConfigEntry) -> boo
 
     async def moved(_event: Event) -> None:
         """Home is somewhere else now, or keeps another time."""
+        if not coordinator.home:
+            return
         place = (hass.config.latitude, hass.config.longitude, float(hass.config.elevation or 0))
         if place != (coordinator.latitude, coordinator.longitude, coordinator.elevation):
             hass.config_entries.async_schedule_reload(entry.entry_id)
@@ -69,16 +71,21 @@ async def async_unload_entry(hass: HomeAssistant, entry: EarthConfigEntry) -> bo
 
 
 @websocket_api.websocket_command(
-    {vol.Required("type"): f"{DOMAIN}/card", vol.Required("card"): vol.In(list(CARDS))}
+    {vol.Required("type"): f"{DOMAIN}/card", vol.Required("card"): vol.In(list(CARDS)), vol.Optional("place"): str}
 )
 @websocket_api.async_response
 async def ws_card(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """What one of the cards draws."""
-    for entry in hass.config_entries.async_entries(DOMAIN):
-        if entry.state is ConfigEntryState.LOADED:
+    entries = [e for e in hass.config_entries.async_entries(DOMAIN) if e.state is ConfigEntryState.LOADED]
+    # Home comes first, unless the card asks for another place.
+    entries.sort(key=lambda entry: not entry.runtime_data.home)
+    for entry in entries:
+        if msg.get("place") in (None, "", entry.entry_id):
             data = await hass.async_add_executor_job(CARDS[msg["card"]], entry.runtime_data)
+            if data is not None:
+                data |= {"zone": str(entry.runtime_data.zone), "home": entry.runtime_data.home}
             connection.send_result(msg["id"], data)
             return
     connection.send_error(msg["id"], "not_ready", "Earth & Universe is not set up or running")

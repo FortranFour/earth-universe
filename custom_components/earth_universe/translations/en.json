@@ -1,9 +1,21 @@
 {
   "config": {
     "step": {
-      "user": {
+      "place": {
+        "title": "Another place",
+        "description": "Home is already set up. This adds the tides, sky and sunlight of somewhere else.",
+        "data": {
+          "name": "Name",
+          "location": "Location",
+          "time_zone": "Time zone"
+        },
+        "data_description": {
+          "time_zone": "The cards show this place in its own time. Sensors and calendars keep Home Assistant's."
+        }
+      },
+      "choices": {
         "title": "Earth & Universe",
-        "description": "Everything is worked out from your home location, on this server. You can leave the choices as they are.",
+        "description": "Everything is worked out from the location, on this server. You can leave the choices as they are.",
         "data": {
           "station": "Tides",
           "current": "Tidal current (US waters)",
@@ -11,15 +23,12 @@
           "skin": "Skin type, for time to sunburn"
         },
         "data_description": {
-          "station": "The closest tide station to home, unless you choose another.",
+          "station": "The closest tide station, unless you choose another.",
           "current": "The closest station within 25 km (15 miles). Currents differ from one channel to the next, so choose the one you care about.",
           "weather": "Adds clouds to the night sky, UV and solar power, and air pressure to the tides. Without it everything still works, for a clear sky.",
           "skin": "An estimate for unprotected skin. It is not medical advice."
         }
       }
-    },
-    "abort": {
-      "single_instance_allowed": "Already set up."
     }
   },
   "options": {
@@ -33,7 +42,7 @@
           "skin": "Skin type, for time to sunburn"
         },
         "data_description": {
-          "station": "The closest tide station to home, unless you choose another.",
+          "station": "The closest tide station, unless you choose another.",
           "current": "The closest station within 25 km (15 miles). Currents differ from one channel to the next, so choose the one you care about.",
           "weather": "Adds clouds to the night sky, UV and solar power, and air pressure to the tides. Without it everything still works, for a clear sky.",
           "skin": "An estimate for unprotected skin. It is not medical advice."
@@ -44,12 +53,12 @@
   "selector": {
     "skin": {
       "options": {
-        "1": "1: always burns, never tans",
-        "2": "2: burns easily, tans a little",
-        "3": "3: sometimes burns, tans slowly",
-        "4": "4: rarely burns, tans well",
-        "5": "5: brown skin, very rarely burns",
-        "6": "6: black skin, almost never burns"
+        "1": "I: always burns, never tans",
+        "2": "II: usually burns, tans a little",
+        "3": "III: sometimes burns, tans evenly",
+        "4": "IV: rarely burns, tans easily",
+        "5": "V: very rarely burns",
+        "6": "VI: almost never burns"
       }
     }
   },
@@ -180,11 +189,29 @@
       },
       "next_ebb_speed": {
         "name": "Next ebb speed"
+      },
+      "tide_pools": {
+        "name": "Next very low tide"
+      },
+      "moonlight": {
+        "name": "Moonlight"
+      },
+      "daylight": {
+        "name": "Daylight today"
+      },
+      "solar_noon": {
+        "name": "Solar noon"
+      },
+      "golden_hour": {
+        "name": "Next golden hour"
       }
     },
     "calendar": {
       "sky_events": {
         "name": "Events"
+      },
+      "tide_pools": {
+        "name": "Very low tides"
       }
     }
   }

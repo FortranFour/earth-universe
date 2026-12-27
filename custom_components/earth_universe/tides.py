@@ -310,6 +310,14 @@ class TideModel:
         self._times = [t.time for t in moved]
         self.turns = [t for t in moved if start <= t.time <= end]
 
+    def lowest_lows(self, share: float = 0.15) -> list[Turn]:
+        """The lowest lows of the span; none where the tide hardly moves."""
+        lows = sorted((t for t in self.turns if not t.high), key=lambda t: t.height)
+        if not lows or max(t.height for t in self.turns) - lows[0].height < 1.0:
+            return []
+        limit = lows[max(0, int(len(lows) * share) - 1)].height
+        return [t for t in self.turns if not t.high and t.height <= limit]
+
     def height(self, when: float) -> float:
         """Metres above the station's datum."""
         if self.station.offsets is None:

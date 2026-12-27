@@ -9,7 +9,7 @@ window.make = async (types, dark, width, zone = 'America/Los_Angeles', units = '
     : { '--page': '#f0f0f0', '--card-background-color': '#fff', '--primary-text-color': '#141414', '--secondary-text-color': '#5e5e5e', '--divider-color': 'rgba(0,0,0,.12)', '--secondary-background-color': '#ececec' };
   Object.entries(v).forEach(([k, x]) => document.documentElement.style.setProperty(k, x));
   const data = await (await fetch(window.DATA || 'cards.json')).json();
-  window.hass = { locale: { language: 'en', time_format: 'language' }, config: { time_zone: zone, unit_system: { length: units } }, callWS: async (m) => structuredClone(data[m.card]) };
+  window.hass = { locale: { language: 'en', time_format: 'language' }, config: { time_zone: zone, unit_system: { length: units } }, callWS: async (m) => ({ ...structuredClone(data[m.card]), zone }) };
   page.replaceChildren(...types.map((t) => { const c = document.createElement(t); c.style.width = `${width}px`; c.setConfig({}); c.hass = window.hass; return c; }));
 };
 </script><script src="../custom_components/earth_universe/www/earth-universe-cards.js"></script>

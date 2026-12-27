@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0
+
+- A new card, time to sunburn: a slider over the six Fitzpatrick skin types, and how long each can be in today's sun from any start time.
+- Time to sunburn follows the UV as it rises and falls, instead of assuming it stays as it is now.
+- Tides: a week view, and very low tides in daylight as a sensor, a calendar and a line on the card.
+- Sun: length of the day, solar noon, golden hour and the three twilights. Twilight is drawn in the year graph, and places where the Sun does not set are drawn right.
+- Moon: five weeks of phases, quarters, moonlight in lux, and when it stands highest, as the planets do.
+- Meteor showers: 31 are checked instead of 10, and those worth a look from the place are listed. From the International Meteor Organization's 2027 calendar.
+- Other places besides home, each in its own time zone.
+- Dragging on a phone is steadier, and a reading stays a few seconds after the finger lifts.
+
 ## 0.2.0
 
 - Tidal currents: sensors for speed, direction, slack water and the next flood and ebb, and a card with the curve. They cover US waters.
