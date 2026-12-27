@@ -102,8 +102,9 @@ async def test_weather(home):
     assert 0.09 < entry.runtime_data.data["tide"]["pressure_lift"] < 0.12
 
 
-async def test_weather_that_starts_late(home, hass_ws_client):
+async def test_weather_that_starts_late(home, hass_ws_client, monkeypatch):
     """As after a restart, when the weather entity is not there yet."""
+    monkeypatch.setattr("custom_components.earth_universe.coordinator.CATCH_UP", (0, 0.05))
     await start(home, weather="weather.home")
     coordinator = home.config_entries.async_entries(DOMAIN)[0].runtime_data
     client = await hass_ws_client(home)
@@ -116,15 +117,15 @@ async def test_weather_that_starts_late(home, hass_ws_client):
     home.states.async_set("weather.home", "unavailable")
     await home.async_block_till_done()
     assert not coordinator.clouds and await waiting(2)
+    # The entity is there a moment before its forecast is.
     weather(home)
-    await home.async_block_till_done()
-    # At once, with no time passing.
+    await home.async_block_till_done(wait_background_tasks=True)
     assert 0 <= int(home.states.get("sensor.sky_cloud_tonight").state) <= 100
     assert not await waiting(3)
     # And it does not ask again at every change.
     asked = coordinator._forecast_at
     home.states.async_set("weather.home", "sunny", home.states.get("weather.home").attributes)
-    await home.async_block_till_done()
+    await home.async_block_till_done(wait_background_tasks=True)
     assert coordinator._forecast_at == asked and coordinator.clouds
 
 

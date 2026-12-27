@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from datetime import datetime, timedelta
 import logging
@@ -38,6 +39,8 @@ _LOGGER = logging.getLogger(__name__)
 DAY = 86400.0
 # Air pressure at which the sea stands at its predicted height, in hPa.
 MEAN_PRESSURE = 1013.25
+# Seconds between the first tries for a forecast once the weather is there.
+CATCH_UP = (0, 10, 30)
 NOT_READY = (STATE_UNAVAILABLE, STATE_UNKNOWN)
 
 type EarthConfigEntry = ConfigEntry[EarthCoordinator]
@@ -69,6 +72,7 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.clouds: list[tuple[float, float]] = []
         self._events_on: Any = None
         self._forecast_at = 0.0
+        self._catching_up = False
 
     async def _async_setup(self) -> None:
         if name := self.config_entry.data.get(CONF_TIME_ZONE):
@@ -145,12 +149,26 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         old, new = event.data["old_state"], event.data["new_state"]
         if new is None or new.state in NOT_READY or (old is not None and old.state not in NOT_READY):
             return
-        self._forecast_at = 0.0
-        self.hass.async_create_task(self.async_refresh())
+        self.config_entry.async_create_background_task(self.hass, self._async_catch_up(), f"{DOMAIN} weather")
+
+    async def _async_catch_up(self) -> None:
+        """Ask at once, and a little later if the forecast itself is not ready."""
+        self._catching_up = True
+        try:
+            for wait in CATCH_UP:
+                await asyncio.sleep(wait)
+                self._forecast_at = 0.0
+                await self.async_refresh()
+                if self.clouds:
+                    break
+        finally:
+            self._catching_up = False
 
     @property
     def waiting(self) -> bool:
         """Whether a weather entity was chosen that is not there yet."""
+        if self._catching_up:
+            return True
         state = self.hass.states.get(self.weather) if self.weather else None
         return bool(self.weather) and (state is None or state.state in NOT_READY)
 
