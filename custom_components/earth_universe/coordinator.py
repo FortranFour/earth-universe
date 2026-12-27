@@ -1,0 +1,280 @@
+"""Keeps the calculations up to date."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+import logging
+from typing import Any
+
+from homeassistant.components.weather import DOMAIN as WEATHER_DOMAIN, WeatherEntityFeature
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.util import dt as dt_util
+from homeassistant.util.unit_conversion import PressureConverter
+
+from . import sun
+from .const import AUTOMATIC, CONF_SKIN, CONF_STATION, CONF_WEATHER, DEFAULT_SKIN, DOMAIN, NO_TIDES, TIDE_REACH_KM
+from .sky import FAINT_PLANETS, PLANETS, Event, Sky
+from .tides import Station, TideModel, load_station
+
+_LOGGER = logging.getLogger(__name__)
+
+DAY = 86400.0
+# Air pressure at which the sea stands at its predicted height, in hPa.
+MEAN_PRESSURE = 1013.25
+
+type EarthConfigEntry = ConfigEntry[EarthCoordinator]
+
+
+class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+    """Works everything out every five minutes, and what is coming up once a day."""
+
+    config_entry: EarthConfigEntry
+
+    def __init__(self, hass: HomeAssistant, entry: EarthConfigEntry) -> None:
+        super().__init__(hass, _LOGGER, config_entry=entry, name=DOMAIN, update_interval=timedelta(minutes=5))
+        self.latitude = hass.config.latitude
+        self.longitude = hass.config.longitude
+        self.elevation = float(hass.config.elevation or 0)
+        self.sky = Sky(self.latitude, self.longitude, self.elevation)
+        self.skin = int(entry.options.get(CONF_SKIN, DEFAULT_SKIN))
+        self.weather: str | None = entry.options.get(CONF_WEATHER)
+        self.station: Station | None = None
+        self.tide: TideModel | None = None
+        self.events: list[Event] = []
+        self.clouds: list[tuple[float, float]] = []
+        self._events_on: Any = None
+        self._forecast_at = 0.0
+
+    async def _async_setup(self) -> None:
+        choice = self.config_entry.options.get(CONF_STATION, AUTOMATIC)
+        if choice == NO_TIDES:
+            return
+        self.station = await self.hass.async_add_executor_job(
+            load_station,
+            self.latitude,
+            self.longitude,
+            None if choice == AUTOMATIC else choice,
+            TIDE_REACH_KM if choice == AUTOMATIC else None,
+        )
+        if self.station is None:
+            _LOGGER.info("No tide station within %s km of home, so tides are left out", TIDE_REACH_KM)
+
+    async def _async_update_data(self) -> dict[str, Any]:
+        now = dt_util.utcnow().timestamp()
+        await self._async_read_clouds(now)
+        return await self.hass.async_add_executor_job(self._calculate, now, self._pressure(), self._cloud_now(now))
+
+    # -- the weather, if one was chosen ------------------------------------------------
+
+    def _pressure(self) -> float | None:
+        """Sea-level air pressure in hPa."""
+        state = self.hass.states.get(self.weather) if self.weather else None
+        if state is None:
+            return None
+        try:
+            value = float(state.attributes["pressure"])
+            unit = state.attributes.get("pressure_unit", "hPa")
+            value = PressureConverter.convert(value, unit, "hPa")
+        except (KeyError, TypeError, ValueError, HomeAssistantError):
+            return None
+        return value if 870 < value < 1090 else None
+
+    def _cloud_now(self, now: float) -> float | None:
+        state = self.hass.states.get(self.weather) if self.weather else None
+        if state is not None and isinstance(cover := state.attributes.get("cloud_coverage"), int | float):
+            return float(cover)
+        return self.cloud_at(now)
+
+    async def _async_read_clouds(self, now: float) -> None:
+        """The hourly cloud forecast, twice an hour. Without one the rest carries on."""
+        if not self.weather or now - self._forecast_at < 1700:
+            return
+        state = self.hass.states.get(self.weather)
+        if state is None or not state.attributes.get("supported_features", 0) & WeatherEntityFeature.FORECAST_HOURLY:
+            self.clouds = []
+            return
+        try:
+            answer = await self.hass.services.async_call(
+                WEATHER_DOMAIN, "get_forecasts", {"entity_id": self.weather, "type": "hourly"},
+                blocking=True, return_response=True,
+            )
+        except HomeAssistantError as err:
+            _LOGGER.debug("No cloud forecast: %s", err)
+            return
+        self._forecast_at = now
+        hours = []
+        for hour in (answer or {}).get(self.weather, {}).get("forecast") or []:
+            when = dt_util.parse_datetime(str(hour.get("datetime")))
+            cover = hour.get("cloud_coverage")
+            if when is not None and isinstance(cover, int | float):
+                hours.append((dt_util.as_utc(when).timestamp(), float(cover)))
+        self.clouds = sorted(hours)
+
+    def cloud_at(self, when: float) -> float | None:
+        """Forecast cloud cover in percent, if the forecast reaches that far."""
+        near = min(self.clouds, key=lambda hour: abs(hour[0] - when), default=None)
+        return near[1] if near and abs(near[0] - when) <= 5400 else None
+
+    # -- off the event loop from here on -----------------------------------------------
+
+    def _calculate(self, now: float, pressure: float | None, cloud: float | None) -> dict[str, Any]:
+        today = dt_util.now().date()
+        if self._events_on != today:
+            self.events = self.sky.events(now - DAY)
+            self._events_on = today
+        night = self.sky.night(now)
+        planets = {}
+        for name in (*PLANETS, *FAINT_PLANETS):
+            planets[name] = {
+                **self.sky.position(name, now),
+                "rise": self.sky.next_rise(name, now),
+                "set": self.sky.next_set(name, now),
+            }
+        sun_altitude = self.sky.altitude("Sun", now)
+        moon = self.sky.moon(now)
+        moon |= {"rise": self.sky.next_rise("Moon", now), "set": self.sky.next_set("Moon", now)}
+        day = today.timetuple().tm_yday
+        clear = sun.uv_index(sun_altitude, self.latitude, self.longitude, self.elevation, day)
+        power = sun.solar_power(sun_altitude)
+        uv_through, power_through = sun.cloud_factor(cloud) if cloud is not None else (None, None)
+        index = clear if uv_through is None else clear * uv_through
+        midnight = dt_util.start_of_local_day().timestamp()
+        curve = self.uv_curve(midnight)
+        data: dict[str, Any] = {
+            "now": now,
+            "night": night,
+            "planets": planets,
+            "moon": moon,
+            "sun_altitude": sun_altitude,
+            "cloud": cloud,
+            "uv_clear": round(clear, 1),
+            "uv": round(index, 1),
+            "uv_peak": round(max(point[1] for point in curve), 1),
+            "power_clear": round(power),
+            "power": round(power if power_through is None else power * power_through),
+            "burn": {skin: sun.burn_minutes(index, skin) for skin in sun.BURN_DOSE},
+            "night_cloud": self._night_cloud(night),
+        }
+        if self.station is not None:
+            data["tide"] = self._tide(now, pressure)
+        return data
+
+    def _night_cloud(self, night: dict[str, float | None]) -> int | None:
+        start, end = night["dark"] or night["sunset"], night["dawn"] or night["sunrise"]
+        if start is None or end is None:
+            return None
+        covers = [cover for when, cover in self.clouds if start - 1800 <= when <= end + 1800]
+        return round(sum(covers) / len(covers)) if covers else None
+
+    def _tide(self, now: float, pressure: float | None) -> dict[str, Any]:
+        if self.tide is None or not self.tide.start + 1.5 * DAY < now < self.tide.end - 2.5 * DAY:
+            self.tide = TideModel(self.station, now - 2 * DAY, now + 4 * DAY)
+        model = self.tide
+        height = model.height(now)
+        ahead = [turn for turn in model.turns if turn.time > now]
+        behind = [turn for turn in model.turns if turn.time <= now]
+        following = ahead[0] if ahead else None
+        last = behind[-1] if behind else None
+        percent = None
+        if following and last and following.height != last.height:
+            low, high = sorted((following.height, last.height))
+            percent = round(100 * min(1.0, max(0.0, (height - low) / (high - low))))
+        lift = None if pressure is None else (MEAN_PRESSURE - pressure) * 0.00995
+        return {
+            "height": round(height, 3),
+            "rising": following.high if following else None,
+            "percent": percent,
+            "last": last,
+            "next_high": next((turn for turn in ahead if turn.high), None),
+            "next_low": next((turn for turn in ahead if not turn.high), None),
+            "pressure_lift": None if lift is None else round(lift, 3),
+        }
+
+    def uv_curve(self, midnight: float) -> list[list[float]]:
+        """The day's sunlight every 15 minutes: time, UV, watts, and both under the forecast clouds."""
+        day = datetime.fromtimestamp(midnight + DAY / 2, dt_util.get_default_time_zone()).timetuple().tm_yday
+        out = []
+        for i in range(97):
+            when = midnight + i * 900
+            height = self.sky.altitude("Sun", when)
+            index = sun.uv_index(height, self.latitude, self.longitude, self.elevation, day)
+            power = sun.solar_power(height)
+            cover = self.cloud_at(when)
+            uv_through, power_through = sun.cloud_factor(cover) if cover is not None else (None, None)
+            out.append([
+                when, round(index, 2), round(power),
+                None if uv_through is None else round(index * uv_through, 2),
+                None if power_through is None else round(power * power_through),
+            ])
+        return out
+
+    # -- for the cards -----------------------------------------------------------------
+
+    def tide_card(self) -> dict[str, Any] | None:
+        """The curve from yesterday to three days ahead, every 15 minutes."""
+        if self.station is None or self.tide is None:
+            return None
+        now = dt_util.utcnow().timestamp()
+        start = (now - DAY) // 900 * 900
+        station = self.station
+        return {
+            "station": station.name,
+            "place": station.place,
+            "distance": round(station.distance, 1),
+            "datum": station.datum,
+            "credit": station.credit,
+            "free": station.free,
+            "start": start,
+            "step": 900,
+            "heights": [round(self.tide.height(start + i * 900), 3) for i in range(385)],
+            "turns": [[round(t.time), round(t.height, 3), t.high] for t in self.tide.turns
+                      if start <= t.time <= start + 384 * 900],
+            "pressure_lift": (self.data or {}).get("tide", {}).get("pressure_lift"),
+        }
+
+    def sky_card(self) -> dict[str, Any]:
+        """Tonight's paths across the sky, and what is coming up."""
+        now = dt_util.utcnow().timestamp()
+        night = self.sky.night(now)
+        start = night["sunset"] or now // 900 * 900
+        end = night["sunrise"] or start + DAY / 2
+        shown = ("Moon", *PLANETS)
+        view = now if start <= now <= end else (night["dark"] or start) + 1800
+        return {
+            "now": now,
+            "night": night,
+            "start": start,
+            "step": 900,
+            "tracks": self.sky.tracks(start, end, shown),
+            "view": view,
+            "stars": self.sky.stars(view),
+            "moon": (self.data or {}).get("moon"),
+            "planets": (self.data or {}).get("planets"),
+            "south": self.latitude < 0,
+            "clouds": [[when, cover] for when, cover in self.clouds if start - 3600 <= when <= end + 3600],
+            "night_cloud": (self.data or {}).get("night_cloud"),
+            "events": [event.as_dict() | {"cloud": self.cloud_at(event.time)}
+                       for event in self.events if max(event.end, event.time) > now][:60],
+        }
+
+    def sun_card(self) -> dict[str, Any]:
+        """Today's sunlight, and the length of the days through the year."""
+        midnight = dt_util.start_of_local_day().timestamp()
+        noon = midnight + DAY / 2
+        return {
+            "curve": self.uv_curve(midnight),
+            "uv": (self.data or {}).get("uv"),
+            "uv_clear": (self.data or {}).get("uv_clear"),
+            "uv_peak": (self.data or {}).get("uv_peak"),
+            "power": (self.data or {}).get("power"),
+            "cloud": (self.data or {}).get("cloud"),
+            "burn": (self.data or {}).get("burn"),
+            "skin": self.skin,
+            "sunrise": self.sky.next_rise("Sun", midnight),
+            "sunset": self.sky.next_set("Sun", noon),
+            "year": self.sky.year(noon),
+            "today": midnight,
+        }

@@ -1,0 +1,158 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Earth & Universe",
+        "description": "Everything is worked out from your home location, on this server. You can leave the choices as they are.",
+        "data": {
+          "station": "Tides",
+          "weather": "Local weather (optional)",
+          "skin": "Skin type, for time to sunburn"
+        },
+        "data_description": {
+          "station": "The closest tide station to home, unless you choose another.",
+          "weather": "Adds clouds to the night sky, UV and solar power, and air pressure to the tides. Without it everything still works, for a clear sky.",
+          "skin": "An estimate for unprotected skin. It is not medical advice."
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Earth & Universe",
+        "data": {
+          "station": "Tides",
+          "weather": "Local weather (optional)",
+          "skin": "Skin type, for time to sunburn"
+        },
+        "data_description": {
+          "station": "The closest tide station to home, unless you choose another.",
+          "weather": "Adds clouds to the night sky, UV and solar power, and air pressure to the tides. Without it everything still works, for a clear sky.",
+          "skin": "An estimate for unprotected skin. It is not medical advice."
+        }
+      }
+    }
+  },
+  "selector": {
+    "skin": {
+      "options": {
+        "1": "1: always burns, never tans",
+        "2": "2: burns easily, tans a little",
+        "3": "3: sometimes burns, tans slowly",
+        "4": "4: rarely burns, tans well",
+        "5": "5: brown skin, very rarely burns",
+        "6": "6: black skin, almost never burns"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "tide_height": {
+        "name": "Height"
+      },
+      "tide_state": {
+        "name": "State",
+        "state": {
+          "rising": "Rising",
+          "falling": "Falling"
+        }
+      },
+      "tide_percent": {
+        "name": "Percent of high"
+      },
+      "next_high_tide": {
+        "name": "Next high"
+      },
+      "next_high_tide_height": {
+        "name": "Next high height"
+      },
+      "next_low_tide": {
+        "name": "Next low"
+      },
+      "next_low_tide_height": {
+        "name": "Next low height"
+      },
+      "tide_pressure": {
+        "name": "Air pressure effect"
+      },
+      "mercury": {
+        "name": "Mercury"
+      },
+      "venus": {
+        "name": "Venus"
+      },
+      "mars": {
+        "name": "Mars"
+      },
+      "jupiter": {
+        "name": "Jupiter"
+      },
+      "saturn": {
+        "name": "Saturn"
+      },
+      "uranus": {
+        "name": "Uranus"
+      },
+      "neptune": {
+        "name": "Neptune"
+      },
+      "visible": {
+        "name": "Visible now"
+      },
+      "moon_illumination": {
+        "name": "Moon illumination"
+      },
+      "moonrise": {
+        "name": "Moonrise"
+      },
+      "moonset": {
+        "name": "Moonset"
+      },
+      "darkness": {
+        "name": "Full darkness"
+      },
+      "next_event": {
+        "name": "Next event"
+      },
+      "next_meteors": {
+        "name": "Next meteor shower"
+      },
+      "next_conjunction": {
+        "name": "Next conjunction"
+      },
+      "next_lunar_eclipse": {
+        "name": "Next lunar eclipse"
+      },
+      "next_solar_eclipse": {
+        "name": "Next solar eclipse"
+      },
+      "night_cloud": {
+        "name": "Cloud tonight"
+      },
+      "uv_clear": {
+        "name": "Clear-sky UV index"
+      },
+      "power_clear": {
+        "name": "Clear-sky solar power"
+      },
+      "burn": {
+        "name": "Time to sunburn"
+      },
+      "uv": {
+        "name": "UV index with clouds"
+      },
+      "power": {
+        "name": "Solar power with clouds"
+      }
+    },
+    "calendar": {
+      "sky_events": {
+        "name": "Events"
+      }
+    }
+  }
+}

@@ -1,0 +1,496 @@
+"""The Moon, the planets and what is coming up in the sky, for one place.
+
+Positions come from PyEphem, which Home Assistant already uses for its seasons.
+Times go in and out as seconds since 1970. Nothing here uses the network.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from math import asin, atan2, cos, degrees, pi, radians, sin, sqrt
+from typing import Any
+
+import ephem
+
+DAY = 86400.0
+EPOCH = 25567.5  # 1970 in the library's day count
+PLANETS = ("Mercury", "Venus", "Mars", "Jupiter", "Saturn")
+FAINT_PLANETS = ("Uranus", "Neptune")
+EARTH_RADIUS = 6378.14
+
+# Yearly meteor showers: code, name, solar longitude of the peak (J2000), rate under
+# a perfect sky, radiant (right ascension and declination, degrees). After the
+# International Meteor Organization's working list.
+SHOWERS = (
+    ("QUA", "Quadrantids", 283.15, 80, 230, 49),
+    ("LYR", "Lyrids", 32.32, 18, 271, 34),
+    ("ETA", "Eta Aquariids", 45.5, 50, 338, -1),
+    ("SDA", "Southern Delta Aquariids", 127.6, 25, 340, -16),
+    ("PER", "Perseids", 140.0, 100, 48, 58),
+    ("ORI", "Orionids", 208.0, 20, 95, 16),
+    ("STA", "Southern Taurids", 223.0, 7, 52, 15),
+    ("LEO", "Leonids", 235.27, 10, 152, 22),
+    ("GEM", "Geminids", 262.2, 150, 112, 33),
+    ("URS", "Ursids", 270.7, 10, 217, 76),
+)
+
+
+@dataclass(slots=True)
+class Event:
+    """Something to look out for."""
+
+    kind: str
+    title: str
+    time: float
+    start: float
+    end: float
+    detail: str
+    data: dict[str, Any]
+
+    def as_dict(self) -> dict[str, Any]:
+        """For the cards."""
+        return {
+            "kind": self.kind, "title": self.title, "time": self.time,
+            "start": self.start, "end": self.end, "detail": self.detail, **self.data,
+        }
+
+
+def _date(when: float) -> float:
+    return when / DAY + EPOCH
+
+
+def _seconds(date: float) -> float:
+    return (float(date) - EPOCH) * DAY
+
+
+def _smallest(f: Callable[[float], float], a: float, b: float, tolerance: float = 20.0) -> float:
+    ratio = (sqrt(5) - 1) / 2
+    c, d = b - ratio * (b - a), a + ratio * (b - a)
+    fc, fd = f(c), f(d)
+    while b - a > tolerance:
+        if fc < fd:
+            b, d, fd = d, c, fc
+            c = b - ratio * (b - a)
+            fc = f(c)
+        else:
+            a, c, fc = c, d, fd
+            d = a + ratio * (b - a)
+            fd = f(d)
+    return (a + b) / 2
+
+
+def _crossing(f: Callable[[float], float], a: float, b: float) -> float:
+    """Where f changes sign between a and b."""
+    fa = f(a)
+    for _ in range(28):
+        middle = (a + b) / 2
+        fm = f(middle)
+        if (fa < 0) == (fm < 0):
+            a, fa = middle, fm
+        else:
+            b = middle
+    return (a + b) / 2
+
+
+class Sky:
+    """The sky over one place."""
+
+    def __init__(self, latitude: float, longitude: float, elevation: float = 0.0) -> None:
+        self.latitude = latitude
+        self.longitude = longitude
+        self.elevation = max(0.0, elevation)
+
+    def _observer(self, when: float, refraction: bool = True) -> ephem.Observer:
+        place = ephem.Observer()
+        place.lat, place.lon = str(self.latitude), str(self.longitude)
+        place.elevation = self.elevation
+        place.pressure = 1010 if refraction else 0
+        place.date = _date(when)
+        return place
+
+    def _body(self, name: str, when: float, refraction: bool = True) -> Any:
+        body = getattr(ephem, name)()
+        body.compute(self._observer(when, refraction))
+        return body
+
+    def altitude(self, name: str, when: float) -> float:
+        """Degrees above the horizon."""
+        return degrees(self._body(name, when).alt)
+
+    def position(self, name: str, when: float) -> dict[str, Any]:
+        """Where something is and how it looks."""
+        body = self._body(name, when)
+        return {
+            "altitude": round(degrees(body.alt), 1),
+            "azimuth": round(degrees(body.az), 1),
+            "magnitude": round(body.mag, 1),
+            "constellation": ephem.constellation(body)[1],
+            "illumination": round(body.phase, 1),
+        }
+
+    def _next(self, method: str, name: str, when: float, horizon: str, centre: bool) -> float | None:
+        place = self._observer(when, refraction=False)
+        place.horizon = horizon
+        try:
+            return _seconds(getattr(place, method)(getattr(ephem, name)(), use_center=centre))
+        except (ephem.AlwaysUpError, ephem.NeverUpError):
+            return None
+
+    def next_rise(self, name: str, when: float) -> float | None:
+        """The next rising, allowing for the air bending the light; none if it does not rise."""
+        return self._next("next_rising", name, when, "-0:34", False)
+
+    def next_set(self, name: str, when: float) -> float | None:
+        """The next setting."""
+        return self._next("next_setting", name, when, "-0:34", False)
+
+    def night(self, when: float) -> dict[str, float | None]:
+        """Tonight, or the night going on now: sunset to sunrise, and full darkness."""
+        sun_up = self.altitude("Sun", when) > -0.57
+        sunset = self.next_set("Sun", when) if sun_up else self._next("previous_setting", "Sun", when, "-0:34", False)
+        if sunset is None:
+            return {"sunset": None, "sunrise": None, "dark": None, "dawn": None}
+        after = sunset + 60
+        dark = self._next("next_setting", "Sun", after, "-18", True)
+        sunrise = self.next_rise("Sun", after)
+        dawn = self._next("next_rising", "Sun", after, "-18", True)
+        if dark is None or (sunrise is not None and dark > sunrise):
+            dark = dawn = None
+        return {"sunset": sunset, "sunrise": sunrise, "dark": dark, "dawn": dawn}
+
+    # -- things far enough apart to be looked up once a day ----------------------------
+
+    def moon(self, when: float) -> dict[str, Any]:
+        """The Moon now, and its next new and full."""
+        moon = ephem.Moon(self._observer(when))
+        date = _date(when)
+        previous = float(ephem.previous_new_moon(date))
+        return {
+            **self.position("Moon", when),
+            "age": round(date - previous, 1),
+            "waxing": float(ephem.next_full_moon(date)) < float(ephem.next_new_moon(date)),
+            "distance_km": round(float(moon.earth_distance) * ephem.meters_per_au / 1000),
+            "next_new": _seconds(ephem.next_new_moon(date)),
+            "next_full": _seconds(ephem.next_full_moon(date)),
+        }
+
+    def seasons(self, start: float, end: float) -> list[Event]:
+        """Equinoxes and solstices."""
+        found = []
+        names = {
+            "vernal_equinox": ("March equinox", "Spring begins", "Autumn begins"),
+            "summer_solstice": ("June solstice", "Summer begins; the longest day", "Winter begins; the shortest day"),
+            "autumnal_equinox": ("September equinox", "Autumn begins", "Spring begins"),
+            "winter_solstice": ("December solstice", "Winter begins; the shortest day", "Summer begins; the longest day"),
+        }
+        for name, (title, north, south) in names.items():
+            at = _seconds(getattr(ephem, f"next_{name}")(_date(start)))
+            while at <= end:
+                found.append(Event("season", title, at, at, at, north if self.latitude >= 0 else south, {}))
+                at = _seconds(getattr(ephem, f"next_{name}")(_date(at + DAY)))
+        return found
+
+    def full_moons(self, start: float, end: float) -> list[Event]:
+        """Full moons, and the close ones."""
+        found = []
+        date = ephem.next_full_moon(_date(start))
+        while (at := _seconds(date)) <= end:
+            km = round(ephem.Moon(date).earth_distance * ephem.meters_per_au / 1000)
+            close = km < 360000
+            found.append(
+                Event("full_moon", "Full moon, close to Earth" if close else "Full moon", at, at, at,
+                      f"{km:,} km ({round(km * 0.621371):,} miles) away", {"distance_km": km})
+            )
+            date = ephem.next_full_moon(date + 1)
+        return found
+
+    def meteor_showers(self, start: float, end: float) -> list[Event]:
+        """The nights worth staying up for, with the rate to expect from here."""
+
+        def sun_longitude(when: float) -> float:
+            return degrees(ephem.Ecliptic(ephem.Sun(_date(when)), epoch=ephem.J2000).lon)
+
+        found = []
+        for code, name, longitude, rate, ra, dec in SHOWERS:
+            at = start - 2 * DAY
+            while True:
+                ahead = (longitude - sun_longitude(at)) % 360.0
+                peak = at + ahead / 0.98565 * DAY
+                for _ in range(6):
+                    miss = (longitude - sun_longitude(peak) + 180) % 360 - 180
+                    peak += miss / 0.98565 * DAY
+                if peak > end:
+                    break
+                at = peak + 300 * DAY
+                if (best := self._best_night(peak, ra, dec)) is None:
+                    continue
+                when, height, dusk, dawn = best
+                if dawn < start:
+                    continue
+                moon = self._body("Moon", when)
+                bright = round(moon.phase) if moon.alt > 0 else 0
+                seen = round(rate * sin(radians(height)))
+                if seen < 3:
+                    continue
+                light = "no moonlight" if bright < 10 else f"moonlight in the way ({bright}% lit)" if bright > 45 else "some moonlight"
+                found.append(
+                    Event("meteors", name, when, dusk, dawn, f"Up to about {seen} an hour under a dark sky; {light}",
+                          {"rate": seen, "moon": bright, "peak": peak, "code": code})
+                )
+        return found
+
+    def _best_night(self, peak: float, ra: float, dec: float) -> tuple[float, float, float, float] | None:
+        """When the radiant is highest in the dark, on the night nearest the peak."""
+        radiant = ephem.FixedBody()
+        radiant._ra, radiant._dec = radians(ra), radians(dec)  # noqa: SLF001
+        choices = []
+        for noon in (peak - DAY, peak - DAY / 2, peak, peak + DAY / 2):
+            night = self.night(noon)
+            dusk = night["dark"] or night["sunset"]
+            dawn = night["dawn"] or night["sunrise"]
+            if dusk is None or dawn is None or dawn <= dusk:
+                continue
+            best = (0.0, -90.0)
+            step = max(600.0, (dawn - dusk) / 60)
+            at = dusk
+            while at <= dawn:
+                radiant.compute(self._observer(at))
+                height = degrees(radiant.alt)
+                if height > best[1]:
+                    best = (at, height)
+                at += step
+            if best[1] > 8:
+                choices.append((abs(best[0] - peak), best[0], best[1], dusk, dawn))
+        return min(choices)[1:] if choices else None
+
+    def lunar_eclipses(self, start: float, end: float) -> list[Event]:
+        """Eclipses of the Moon with a visible shadow, seen from here."""
+
+        def shadow(when: float) -> tuple[float, float, float]:
+            """Moon to shadow axis, the Moon's radius and the shadow's, in degrees."""
+            date = _date(when)
+            sun, moon = ephem.Sun(date), ephem.Moon(date)
+            apart = degrees(ephem.separation((sun.g_ra + pi, -sun.g_dec), (moon.g_ra, moon.g_dec)))
+            au = ephem.meters_per_au / 1000
+            moon_parallax = degrees(asin(EARTH_RADIUS / (moon.earth_distance * au)))
+            sun_parallax = degrees(asin(EARTH_RADIUS / (sun.earth_distance * au)))
+            sun_radius = 0.26656 / sun.earth_distance
+            umbra = 1.01 * moon_parallax + sun_parallax - sun_radius
+            moon_radius = degrees(asin(0.2725076 * sin(radians(moon_parallax))))
+            return apart, moon_radius, umbra
+
+        found = []
+        date = ephem.next_full_moon(_date(start - DAY))
+        while (full := _seconds(date)) <= end:
+            date = ephem.next_full_moon(date + 1)
+            middle = _smallest(lambda t: shadow(t)[0], full - 4 * 3600, full + 4 * 3600)
+            apart, radius, umbra = shadow(middle)
+            magnitude = (umbra + radius - apart) / (2 * radius)
+            if magnitude <= 0.01:
+                continue
+
+            def touching(t: float) -> float:
+                a, r, u = shadow(t)
+                return a - r - u
+
+            def inside(t: float) -> float:
+                a, r, u = shadow(t)
+                return a + r - u
+
+            first = _crossing(touching, middle - 4 * 3600, middle)
+            last = _crossing(touching, middle, middle + 4 * 3600)
+            if last < start:
+                continue
+            times = [first + (last - first) * i / 12 for i in range(13)]
+            up = [t for t in times if self.altitude("Moon", t) > 0]
+            if not up:
+                continue
+            data: dict[str, Any] = {"magnitude": round(magnitude, 2), "maximum": middle}
+            whole = len(up) == len(times)
+            if magnitude >= 1:
+                total = (_crossing(inside, middle - 3 * 3600, middle), _crossing(inside, middle, middle + 3 * 3600))
+                data["total_start"], data["total_end"] = total
+                seen_total = any(self.altitude("Moon", t) > 0 for t in (*total, middle))
+                title = "Total lunar eclipse"
+                detail = f"Fully in shadow for {round((total[1] - total[0]) / 60)} minutes"
+                if not seen_total:
+                    detail = "Only the partial phase can be seen from here"
+            else:
+                title = "Partial lunar eclipse"
+                detail = f"{round(magnitude * 100)}% of the Moon's width in shadow"
+            if not whole:
+                detail += "; the Moon rises or sets during it"
+            best = min(up, key=lambda t: abs(t - middle))
+            found.append(Event("lunar_eclipse", title, middle if self.altitude("Moon", middle) > 0 else best,
+                               first, last, detail, data))
+        return found
+
+    def solar_eclipses(self, start: float, end: float) -> list[Event]:
+        """Eclipses of the Sun, seen from here."""
+
+        def pair(when: float) -> tuple[float, float, float, float]:
+            place = self._observer(when, refraction=False)
+            sun, moon = ephem.Sun(place), ephem.Moon(place)
+            apart = degrees(ephem.separation((sun.az, sun.alt), (moon.az, moon.alt)))
+            return apart, sun.size / 7200, moon.size / 7200, degrees(sun.alt)
+
+        found = []
+        date = ephem.next_new_moon(_date(start - DAY))
+        while (new := _seconds(date)) <= end:
+            date = ephem.next_new_moon(date + 1)
+            grid = [new + (i - 24) * 900 for i in range(49)]
+            near = min(grid, key=lambda t: pair(t)[0])
+            if pair(near)[0] > 0.8:
+                continue
+            middle = _smallest(lambda t: pair(t)[0], near - 1800, near + 1800, 2)
+            apart, sun, moon, _ = pair(middle)
+            if apart >= sun + moon:
+                continue
+
+            def touching(t: float) -> float:
+                a, s, m, _ = pair(t)
+                return a - s - m
+
+            first = _crossing(touching, middle - 3 * 3600, middle)
+            last = _crossing(touching, middle, middle + 3 * 3600)
+            if last < start:
+                continue
+            up = [t for t in (first + (last - first) * i / 40 for i in range(41)) if pair(t)[3] > -0.3]
+            if not up:
+                continue
+            best = middle if pair(middle)[3] > -0.3 else min(up, key=lambda t: abs(t - middle))
+            apart, sun, moon, _ = pair(best)
+            covered = _covered(apart, sun, moon)
+            if covered < 0.01:
+                continue
+            if apart <= abs(moon - sun):
+                kind = "Total" if moon >= sun else "Annular"
+            else:
+                kind = "Partial"
+            found.append(
+                Event("solar_eclipse", f"{kind} solar eclipse", best, max(first, up[0]), min(last, up[-1]),
+                      f"{round(covered * 100)}% of the Sun covered. Never look without eclipse glasses"
+                      if kind != "Total" else "The Sun fully covered. Keep eclipse glasses on until it is",
+                      {"covered": round(covered, 3)})
+            )
+        return found
+
+    def conjunctions(self, start: float, end: float) -> list[Event]:
+        """Planets close to each other or to the Moon, away from the Sun's glare."""
+        found = []
+        pairs = [("Moon", p, 3.0) for p in PLANETS]
+        pairs += [(a, b, 2.0) for i, a in enumerate(PLANETS) for b in PLANETS[i + 1 :]]
+        for one, other, limit in pairs:
+            step = DAY / 8 if one == "Moon" else DAY
+
+            def apart(t: float, one: str = one, other: str = other) -> float:
+                place = self._observer(t, refraction=False)
+                a, b = getattr(ephem, one)(place), getattr(ephem, other)(place)
+                return degrees(ephem.separation(a, b))
+
+            t = start
+            before, now = apart(t - step), apart(t)
+            while t < end:
+                after = apart(t + step)
+                if now < before and now <= after and now < limit + 4:
+                    middle = _smallest(apart, t - step, t + step, 60)
+                    if (best := self._best_look(one, other, middle, apart)) and best[1] <= limit:
+                        when, distance, height = best
+                        found.append(
+                            Event("conjunction", f"{one} near {other}", when, when, when,
+                                  f"{distance:.1f}° apart, {height:.0f}° above the horizon",
+                                  {"separation": round(distance, 2), "bodies": [one, other]})
+                        )
+                elif now > 40 and one == "Moon":
+                    # Far apart: the Moon needs days to get there.
+                    skip = int((now - 30) / 15 * DAY / step)
+                    if skip > 2:
+                        t += (skip - 1) * step
+                        now, after = apart(t), apart(t + step)
+                t += step
+                before, now = now, after
+        return found
+
+    def _best_look(
+        self, one: str, other: str, middle: float, apart: Callable[[float], float]
+    ) -> tuple[float, float, float] | None:
+        """The closest moment, within a day, with both up in a darkish sky."""
+        choices = []
+        for i in range(-72, 73):
+            t = middle + i * 1200
+            if self.altitude("Sun", t) > -6:
+                continue
+            height = min(self.altitude(one, t), self.altitude(other, t))
+            if height >= 7:
+                choices.append((apart(t), t, height))
+        if not choices:
+            return None
+        distance, when, height = min(choices)
+        return when, distance, height
+
+    def events(self, start: float, days: float = 400) -> list[Event]:
+        """Everything coming up, in order. Eclipses are looked for ten years ahead."""
+        end = start + days * DAY
+        far = start + 3653 * DAY
+        found = [
+            *self.seasons(start, end), *self.full_moons(start, end), *self.meteor_showers(start, end),
+            *self.conjunctions(start, end), *self.lunar_eclipses(start, far), *self.solar_eclipses(start, far),
+        ]
+        return sorted((e for e in found if max(e.end, e.time) >= start), key=lambda event: event.time)
+
+    # -- for the graphs ----------------------------------------------------------------
+
+    def tracks(self, start: float, end: float, names: tuple[str, ...], step: float = 900) -> dict[str, list[list[float]]]:
+        """Altitude and azimuth through the night."""
+        out: dict[str, list[list[float]]] = {name: [] for name in names}
+        at = start
+        while at <= end + 1:
+            place = self._observer(at)
+            for name in names:
+                body = getattr(ephem, name)(place)
+                out[name].append([round(degrees(body.alt), 1), round(degrees(body.az), 1)])
+            at += step
+        return out
+
+    def stars(self, when: float) -> dict[str, Any]:
+        """The brightest stars, for the card to turn with the sky: name, right ascension,
+        declination and magnitude, and the sidereal time (all in degrees)."""
+        place = self._observer(when)
+        out = []
+        for name in BRIGHT_STARS:
+            star = ephem.star(name)
+            star.compute(place)
+            if degrees(star.dec) - 90 < self.latitude < degrees(star.dec) + 90:
+                out.append([name, round(degrees(star.ra), 2), round(degrees(star.dec), 2), round(star.mag, 1)])
+        return {"at": when, "sidereal": round(degrees(place.sidereal_time()), 3), "latitude": self.latitude, "list": out}
+
+    def year(self, start: float) -> list[list[float | None]]:
+        """Sunrise and sunset once a week for a year, for the daylight graph."""
+        out = []
+        for week in range(53):
+            noon = start + week * 7 * DAY
+            out.append([noon, self._next("previous_rising", "Sun", noon, "-0:34", False), self.next_set("Sun", noon)])
+        return out
+
+
+def _covered(apart: float, sun: float, moon: float) -> float:
+    """The share of the Sun's face behind the Moon."""
+    if apart >= sun + moon:
+        return 0.0
+    if apart <= abs(sun - moon):
+        return min(1.0, (moon / sun) ** 2)
+    a = (apart**2 + sun**2 - moon**2) / (2 * apart)
+    b = apart - a
+    half = sqrt(max(0.0, sun**2 - a**2))
+    area = sun**2 * atan2(half, a) - a * half + moon**2 * atan2(half, b) - b * half
+    return area / (pi * sun**2)
+
+
+BRIGHT_STARS = (
+    "Sirius", "Canopus", "Arcturus", "Vega", "Capella", "Rigel", "Procyon", "Achernar", "Betelgeuse", "Hadar",
+    "Altair", "Acrux", "Aldebaran", "Antares", "Spica", "Pollux", "Fomalhaut", "Deneb", "Mimosa", "Regulus",
+    "Adhara", "Castor", "Shaula", "Bellatrix", "Elnath", "Alnilam", "Alnair", "Alioth", "Dubhe", "Mirfak",
+    "Alkaid", "Polaris", "Alphard", "Hamal", "Nunki", "Mirach", "Rasalhague", "Kochab", "Algol", "Denebola",
+    "Alphecca", "Mizar", "Schedar", "Merak", "Alnitak", "Saiph", "Rigil Kentaurus",
+)

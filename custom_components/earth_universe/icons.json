@@ -1,0 +1,98 @@
+{
+  "entity": {
+    "sensor": {
+      "tide_height": {
+        "default": "mdi:waves"
+      },
+      "tide_state": {
+        "default": "mdi:swap-vertical"
+      },
+      "tide_percent": {
+        "default": "mdi:waves-arrow-up"
+      },
+      "next_high_tide": {
+        "default": "mdi:waves-arrow-up"
+      },
+      "next_high_tide_height": {
+        "default": "mdi:arrow-collapse-up"
+      },
+      "next_low_tide": {
+        "default": "mdi:wave"
+      },
+      "next_low_tide_height": {
+        "default": "mdi:arrow-collapse-down"
+      },
+      "tide_pressure": {
+        "default": "mdi:gauge"
+      },
+      "visible": {
+        "default": "mdi:telescope"
+      },
+      "moon_illumination": {
+        "default": "mdi:moon-waxing-gibbous"
+      },
+      "moonrise": {
+        "default": "mdi:weather-moonset-up"
+      },
+      "moonset": {
+        "default": "mdi:weather-moonset-down"
+      },
+      "darkness": {
+        "default": "mdi:weather-night"
+      },
+      "next_event": {
+        "default": "mdi:star-shooting"
+      },
+      "next_meteors": {
+        "default": "mdi:star-shooting"
+      },
+      "next_conjunction": {
+        "default": "mdi:circle-multiple-outline"
+      },
+      "next_lunar_eclipse": {
+        "default": "mdi:moon-full"
+      },
+      "next_solar_eclipse": {
+        "default": "mdi:weather-sunny-off"
+      },
+      "night_cloud": {
+        "default": "mdi:weather-night-partly-cloudy"
+      },
+      "uv_clear": {
+        "default": "mdi:sun-wireless"
+      },
+      "uv": {
+        "default": "mdi:sun-wireless-outline"
+      },
+      "burn": {
+        "default": "mdi:timer-sand"
+      },
+      "mercury": {
+        "default": "mdi:circle-slice-8"
+      },
+      "venus": {
+        "default": "mdi:circle-slice-8"
+      },
+      "mars": {
+        "default": "mdi:circle-slice-8"
+      },
+      "jupiter": {
+        "default": "mdi:circle-slice-8"
+      },
+      "uranus": {
+        "default": "mdi:circle-slice-8"
+      },
+      "neptune": {
+        "default": "mdi:circle-slice-8"
+      },
+      "saturn": {
+        "default": "mdi:orbit"
+      }
+    },
+    "calendar": {
+      "sky_events": {
+        "default": "mdi:calendar-star"
+      }
+    }
+  }
+}

@@ -1,0 +1,83 @@
+"""Earth & Universe: tides, the night sky and sunlight, worked out at home."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import voluptuous as vol
+
+from homeassistant.components import websocket_api
+from homeassistant.components.frontend import add_extra_js_url
+from homeassistant.components.http import StaticPathConfig
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import EVENT_CORE_CONFIG_UPDATE, Platform
+from homeassistant.core import Event, HomeAssistant
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType
+
+from .const import DOMAIN, VERSION
+from .coordinator import EarthConfigEntry, EarthCoordinator
+
+PLATFORMS = [Platform.CALENDAR, Platform.SENSOR]
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+STATIC = f"/{DOMAIN}_static"
+CARDS: dict[str, Callable[[EarthCoordinator], Any]] = {
+    "tide": EarthCoordinator.tide_card,
+    "sky": EarthCoordinator.sky_card,
+    "sun": EarthCoordinator.sun_card,
+}
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Serve the cards and answer them."""
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(STATIC, str(Path(__file__).parent / "www"), True)]
+    )
+    add_extra_js_url(hass, f"{STATIC}/earth-universe-cards.js?v={VERSION}")
+    websocket_api.async_register_command(hass, ws_card)
+    return True
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: EarthConfigEntry) -> bool:
+    """Start calculating."""
+    coordinator = EarthCoordinator(hass, entry)
+    await coordinator.async_config_entry_first_refresh()
+    entry.runtime_data = coordinator
+    entry.async_on_unload(entry.add_update_listener(_async_reload))
+
+    async def moved(_event: Event) -> None:
+        """Home is somewhere else now, or keeps another time."""
+        place = (hass.config.latitude, hass.config.longitude, float(hass.config.elevation or 0))
+        if place != (coordinator.latitude, coordinator.longitude, coordinator.elevation):
+            hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    entry.async_on_unload(hass.bus.async_listen(EVENT_CORE_CONFIG_UPDATE, moved))
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    return True
+
+
+async def _async_reload(hass: HomeAssistant, entry: EarthConfigEntry) -> None:
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: EarthConfigEntry) -> bool:
+    """Stop."""
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/card", vol.Required("card"): vol.In(list(CARDS))}
+)
+@websocket_api.async_response
+async def ws_card(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """What one of the cards draws."""
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        if entry.state is ConfigEntryState.LOADED:
+            data = await hass.async_add_executor_job(CARDS[msg["card"]], entry.runtime_data)
+            connection.send_result(msg["id"], data)
+            return
+    connection.send_error(msg["id"], "not_ready", "Earth & Universe is not set up or running")

@@ -1,0 +1,15 @@
+<!doctype html><meta charset="utf-8"><title>Earth &amp; Universe harness</title>
+<!-- A stand-in for Home Assistant, driven by dev/check.py with data the tests save. -->
+<body style="margin:0;background:var(--page)"><div id="page" style="display:flex;gap:12px;padding:12px;align-items:flex-start"></div>
+<script>
+customElements.define('ha-card', class extends HTMLElement { connectedCallback() { this.style.cssText = 'display:block;border-radius:12px;background:var(--card-background-color)'; } });
+customElements.define('ha-icon', class extends HTMLElement { connectedCallback() { this.style.cssText = 'display:inline-block;width:20px;height:20px;border-radius:50%;border:1px solid currentColor;box-sizing:border-box'; } });
+window.make = async (types, dark, width, zone = 'America/Los_Angeles', units = 'mi') => {
+  const v = dark ? { '--page': '#111', '--card-background-color': '#1c1c1c', '--primary-text-color': '#e1e1e1', '--secondary-text-color': '#9b9b9b', '--divider-color': 'rgba(225,225,225,.14)', '--secondary-background-color': '#282828' }
+    : { '--page': '#f0f0f0', '--card-background-color': '#fff', '--primary-text-color': '#141414', '--secondary-text-color': '#5e5e5e', '--divider-color': 'rgba(0,0,0,.12)', '--secondary-background-color': '#ececec' };
+  Object.entries(v).forEach(([k, x]) => document.documentElement.style.setProperty(k, x));
+  const data = await (await fetch(window.DATA || 'cards.json')).json();
+  window.hass = { locale: { language: 'en', time_format: 'language' }, config: { time_zone: zone, unit_system: { length: units } }, callWS: async (m) => structuredClone(data[m.card]) };
+  page.replaceChildren(...types.map((t) => { const c = document.createElement(t); c.style.width = `${width}px`; c.setConfig({}); c.hass = window.hass; return c; }));
+};
+</script><script src="../custom_components/earth_universe/www/earth-universe-cards.js"></script>

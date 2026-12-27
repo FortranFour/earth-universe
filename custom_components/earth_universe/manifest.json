@@ -1,0 +1,15 @@
+{
+  "domain": "earth_universe",
+  "name": "Earth & Universe",
+  "after_dependencies": ["weather"],
+  "codeowners": ["@FortranFour"],
+  "config_flow": true,
+  "dependencies": ["frontend", "http", "websocket_api"],
+  "documentation": "https://github.com/FortranFour/earth-universe",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/FortranFour/earth-universe/issues",
+  "requirements": ["ephem==4.1.6"],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

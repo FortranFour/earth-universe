@@ -1,0 +1,48 @@
+name: Validate
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "23 6 * * 1" # Weekly, so a Home Assistant release that breaks this shows up.
+
+permissions:
+  contents: read
+
+jobs:
+  hassfest:
+    name: Home Assistant manifest and translations
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: home-assistant/actions/hassfest@master
+
+  hacs:
+    name: Marketplace
+    runs-on: ubuntu-latest
+    steps:
+      - uses: hacs/action@main
+        with:
+          category: integration
+          ignore: brands
+
+  tests:
+    name: Tests inside Home Assistant, and the card in a browser
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - run: pip install pytest-homeassistant-custom-component home-assistant-frontend playwright
+      - name: Use the Bluetooth library this Home Assistant asks for
+        run: |
+          pip install "$(python - <<'PY'
+          import json, os, homeassistant.components as c
+          with open(os.path.join(list(c.__path__)[0], "bluetooth", "manifest.json")) as f:
+              print(next(r for r in json.load(f)["requirements"] if r.startswith("habluetooth")))
+          PY
+          )"
+      - run: CARD_DATA=dev python -m pytest
+      - run: playwright install --with-deps chromium
+      - run: python dev/check.py

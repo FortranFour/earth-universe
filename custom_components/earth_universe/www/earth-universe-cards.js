@@ -1,0 +1,568 @@
+// Earth & Universe: the tide, sky and sunlight cards. Everything they draw is
+// worked out by the integration on this server; the cards load nothing else.
+const TYPE = 'earth_universe/card';
+const MINUTE = 60000;
+const HOUR = 3600;
+const DAY = 86400;
+const RAD = Math.PI / 180;
+
+const html = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const PLANETS = ['Mercury', 'Venus', 'Mars', 'Jupiter', 'Saturn'];
+const COLORS = { Moon: '#d9dde3', Mercury: '#338ced', Mars: '#e76624', Venus: '#00a888', Jupiter: '#d28e05', Saturn: '#e24d8b' };
+
+const STYLE = `
+  :host { display: block; }
+  ha-card { padding: 16px 12px 12px; color: var(--primary-text-color); overflow: hidden; }
+  h2 { font-size: 18px; font-weight: 500; line-height: 24px; margin: 0 4px 10px; }
+  h3 { font-size: 14px; font-weight: 500; line-height: 20px; margin: 16px 4px 4px; }
+  .facts { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 12px; margin: 0 4px 6px; }
+  .label, .tip, .note { font-size: 12px; line-height: 16px; color: var(--secondary-text-color); }
+  .value { font-size: 17px; line-height: 22px; font-weight: 500; }
+  .tip { text-align: center; min-height: 16px; margin-top: 2px; }
+  .note { margin: 8px 4px 0; }
+  svg { display: block; width: 100%; touch-action: pan-y; user-select: none; -webkit-user-select: none; overflow: hidden; }
+  text { font-family: var(--ha-font-family-body, Roboto, "Helvetica Neue", Arial, sans-serif); font-size: 11px; fill: var(--secondary-text-color); }
+  text.strong { fill: var(--primary-text-color); font-weight: 500; }
+  .grid { stroke: var(--divider-color); stroke-width: 1; }
+  .axis { stroke: var(--secondary-text-color); stroke-width: 1; }
+  .dash { stroke-dasharray: 3 3; }
+  .now { stroke: #f47230; stroke-width: 2; }
+  .cursor { stroke: var(--primary-text-color); stroke-width: 1; }
+  .halo { paint-order: stroke; stroke: var(--card-background-color, #fff); stroke-width: 3px; stroke-linejoin: round; }
+  .night text { fill: #b9c7d8; }
+  .night text.strong { fill: #fff; paint-order: stroke; stroke: #0b1a2e; stroke-width: 3px; }
+  .moon { display: flex; gap: 12px; align-items: center; margin: 14px 4px 0; }
+  .moon svg { width: 52px; height: 52px; flex: none; }
+  ul { list-style: none; margin: 4px 0 0; padding: 0; }
+  li { display: grid; grid-template-columns: 26px 1fr auto; gap: 8px; padding: 6px 4px; align-items: start; }
+  li + li { border-top: 1px solid var(--divider-color); }
+  li ha-icon { --mdc-icon-size: 20px; color: var(--secondary-text-color); }
+  li b { font-size: 14px; font-weight: 500; line-height: 18px; display: block; }
+  li .when { text-align: right; font-size: 13px; line-height: 18px; white-space: nowrap; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 2px 4px 0; font-size: 12px; color: var(--secondary-text-color); }
+  .legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+`;
+
+class EarthCard extends HTMLElement {
+  setConfig(config) {
+    this._config = { ...config };
+    if (!this.shadowRoot) {
+      this.attachShadow({ mode: 'open' });
+      this.shadowRoot.innerHTML = `<style>${STYLE}</style><ha-card><div id="body"></div></ha-card>`;
+      this._body = this.shadowRoot.getElementById('body');
+      const move = (event) => {
+        const svg = event.target.closest?.('svg[data-drag]');
+        if (!svg || (event.type === 'pointermove' && event.pointerType !== 'mouse' && !event.pressure)) return;
+        const box = svg.getBoundingClientRect();
+        this._drag(svg.dataset.drag, ((event.clientX - box.left) / box.width) * this._width);
+      };
+      this._body.addEventListener('pointerdown', move);
+      this._body.addEventListener('pointermove', move);
+      this._body.addEventListener('pointerleave', () => this._drag(null));
+    }
+    this._draw();
+  }
+
+  set hass(hass) {
+    const old = this._hass;
+    this._hass = hass;
+    if (!old) this._load();
+  }
+
+  connectedCallback() {
+    this._timer = setInterval(() => {
+      if (document.hidden) return;
+      if (Date.now() - (this._loaded || 0) > 5 * MINUTE) this._load();
+      else this._draw();
+    }, MINUTE);
+    this._resize = new ResizeObserver(() => {
+      const width = Math.round(this._body?.clientWidth || 0);
+      if (width && width !== this._width) { this._width = width; this._draw(); }
+    });
+    if (this._body) this._resize.observe(this._body);
+    this._wake = () => { if (!document.hidden && Date.now() - (this._loaded || 0) > 5 * MINUTE) this._load(); };
+    document.addEventListener('visibilitychange', this._wake);
+    if (this._hass) this._load();
+  }
+
+  disconnectedCallback() {
+    clearInterval(this._timer);
+    this._resize?.disconnect();
+    document.removeEventListener('visibilitychange', this._wake);
+  }
+
+  async _load() {
+    if (!this._hass || this._loading) return;
+    this._loading = true;
+    try {
+      this._data = await this._hass.callWS({ type: TYPE, card: this.constructor.card });
+      this._problem = this._data ? '' : this.constructor.nothing;
+      this._loaded = Date.now();
+    } catch (err) {
+      this._problem = err?.code === 'unknown_command' || err?.code === 'not_ready'
+        ? 'Earth & Universe is not set up or is still starting.' : 'Could not be read. It will be tried again.';
+    }
+    this._loading = false;
+    this._draw();
+  }
+
+  _drag(chart, x) {
+    if (!this._data) return;
+    this._at = chart ? { chart, x } : null;
+    this._draw();
+  }
+
+  _draw() {
+    if (!this._body) return;
+    if (!this._data) {
+      this._body.innerHTML = this._problem ? `<div class="note">${html(this._problem)}</div>` : '';
+      return;
+    }
+    if (!this._width) { this._width = Math.round(this._body.clientWidth); if (!this._width) return; }
+    const title = this._config.title ?? this.constructor.heading;
+    this._body.innerHTML = (title ? `<h2>${html(title)}</h2>` : '') + this._paint(this._data, this._width, Date.now() / 1000);
+  }
+
+  // Local time, in the reader's language and Home Assistant's time zone.
+  _format(options) {
+    const key = JSON.stringify(options);
+    this._formats ??= {};
+    if (!this._formats[key]) {
+      const l = this._hass?.locale || {};
+      const twelve = l.time_format === '12' ? true : l.time_format === '24' ? false : undefined;
+      const f = new Intl.DateTimeFormat(l.language || undefined, {
+        timeZone: this._hass?.config?.time_zone, ...(options.hour && twelve !== undefined && options.hourCycle === undefined ? { hour12: twelve } : {}), ...options,
+      });
+      this._formats[key] = (s) => f.format(new Date(s * 1000));
+    }
+    return this._formats[key];
+  }
+
+  _clock(s) { return s == null ? '–' : this._format({ hour: 'numeric', minute: '2-digit' })(s); }
+
+  _hourOf(s) {
+    const [h, m] = this._format({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })(s).split(':').map(Number);
+    return h + m / 60;
+  }
+
+  _hourName(s) {
+    const h = Math.round(this._hourOf(s)) % 24;
+    return this._format({ hour: 'numeric' })(s).replace(/^(\d+)$/, h === 0 ? '0' : '$1');
+  }
+
+  _day(s, now) {
+    const day = this._format({ weekday: 'long' });
+    const date = this._format({ year: 'numeric', month: 'numeric', day: 'numeric' });
+    if (date(s) === date(now)) return 'Today';
+    if (date(s) === date(now + DAY)) return 'Tomorrow';
+    if (date(s) === date(now - DAY)) return 'Yesterday';
+    return day(s);
+  }
+
+  _nowBox(x, y, now, W) {
+    const text = `Now ${this._clock(now)}`;
+    const w = text.length * 6.4 + 12;
+    const left = clamp(x - w / 2, 1, W - w - 1);
+    return `<rect x="${left}" y="${y}" width="${w}" height="19" rx="4" fill="#a8431a"/><text x="${left + w / 2}" y="${y + 13.5}" text-anchor="middle" style="fill:#fff;font-weight:500;font-size:12px">${html(text)}</text>`;
+  }
+
+  static getConfigForm() {
+    return { schema: [{ name: 'title', selector: { text: {} } }], computeLabel: () => 'Title (leave empty for none)' };
+  }
+
+  static getStubConfig() { return {}; }
+
+  getCardSize() { return 7; }
+
+  getGridOptions() { return { columns: 12, min_columns: 6, rows: 'auto' }; }
+}
+
+const line = (points) => points.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join('');
+
+// ---- Tides ---------------------------------------------------------------------
+class TideCard extends EarthCard {
+  static card = 'tide';
+
+  static heading = 'Tides';
+
+  static nothing = 'There is no tide station near home. You can choose one in the options of Earth & Universe.';
+
+  _length(m, digits = 1) {
+    const feet = this._hass?.config?.unit_system?.length !== 'km';
+    const v = feet ? m * 3.28084 : m;
+    const text = (Math.abs(v) < 0.05 && digits === 1 ? 0 : v).toFixed(feet ? digits : digits + 1);
+    return `${text.replace('-', '−')} ${feet ? 'ft' : 'm'}`;
+  }
+
+  _paint(d, W, now) {
+    const feet = this._hass?.config?.unit_system?.length !== 'km';
+    const unit = feet ? 3.28084 : 1;
+    const h = d.heights;
+    const height = (t) => {
+      const x = clamp((t - d.start) / d.step, 0, h.length - 1);
+      const i = Math.min(h.length - 2, Math.floor(x));
+      const f = x - i;
+      const [p1, p2] = [h[i], h[i + 1]];
+      const p0 = i ? h[i - 1] : 2 * p1 - p2;
+      const p3 = i + 2 < h.length ? h[i + 2] : 2 * p2 - p1;
+      return p1 + 0.5 * f * (p2 - p0 + f * (2 * p0 - 5 * p1 + 4 * p2 - p3 + f * (3 * (p1 - p2) + p3 - p0)));
+    };
+    const percent = (t) => {
+      const i = d.turns.findIndex((q) => q[0] > t);
+      if (i < 1) return null;
+      const [a, b] = [d.turns[i - 1], d.turns[i]];
+      const [lo, hi] = [Math.min(a[1], b[1]), Math.max(a[1], b[1])];
+      return hi > lo ? Math.round(clamp((height(t) - lo) / (hi - lo), 0, 1) * 100) : null;
+    };
+    const H = 250;
+    const [t0, t1] = [now - 6 * HOUR, now + 30 * HOUR];
+    const [left, right, top, bottom] = [30, W - 8, 58, H - 40];
+    const x = (t) => left + ((t - t0) / (t1 - t0)) * (right - left);
+    const shown = d.turns.filter((t) => t[0] > t0 && t[0] < t1);
+    const values = [...shown.map((t) => t[1]), height(t0), height(t1)].map((v) => v * unit);
+    const range = Math.max(...values) - Math.min(...values);
+    const tick = [0.1, 0.2, 0.5, 1, 2, 5, 10].find((s) => range / s <= 5) || 20;
+    const low = Math.floor((Math.min(...values) - range * 0.24) / tick) * tick;
+    const high = Math.ceil(Math.max(...values) / tick) * tick || tick;
+    const y = (v) => top + ((high - v) / (high - low)) * (bottom - top);
+    let s = '';
+    for (let i = 0; low + i * tick <= high + 1e-6; i += 1) {
+      const v = low + i * tick;
+      s += `<line x1="${left}" x2="${right}" y1="${y(v)}" y2="${y(v)}" class="${Math.abs(v) < 1e-6 ? 'axis' : 'grid'}"/>
+        <text x="${left - 6}" y="${y(v) + 4}" text-anchor="end">${v.toFixed(tick < 1 ? 1 : 0).replace('-', '−')}</text>`;
+    }
+    const curve = (a, b) => { const p = []; for (let t = a; t < b; t += 360) p.push([x(t), y(height(t) * unit)]); p.push([x(b), y(height(b) * unit)]); return p; };
+    for (const [a, b, color] of [[t0, now, '#878787'], [now, t1, '#257de0']]) {
+      const p = line(curve(a, b));
+      s += `<path d="${p}L${x(b)} ${bottom}L${x(a)} ${bottom}Z" fill="${color}" opacity="0.2"/><path d="${p}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round"/>`;
+    }
+    const edges = [t0];
+    for (let t = Math.ceil(t0 / 900) * 900; t < t1; t += 900) {
+      const hour = this._hourOf(t);
+      if (hour % 6) continue;
+      if (hour === 0) { edges.push(t); s += `<line x1="${x(t)}" x2="${x(t)}" y1="${top - 6}" y2="${bottom}" class="axis dash"/>`; }
+      s += `<text x="${clamp(x(t), 16, W - 24)}" y="${bottom + 17}" text-anchor="middle">${hour === 0 ? 'Midnight' : hour === 12 ? 'Noon' : html(this._hourName(t))}</text>`;
+    }
+    edges.push(t1);
+    for (let i = 0; i < edges.length - 1; i += 1) {
+      if (x(edges[i + 1]) - x(edges[i]) > 64) s += `<text class="strong" x="${(x(edges[i]) + x(edges[i + 1])) / 2}" y="${H - 7}" text-anchor="middle">${html(this._day((edges[i] + edges[i + 1]) / 2, now))}</text>`;
+    }
+    const nx = x(now);
+    s += `<line class="now" x1="${nx}" x2="${nx}" y1="22" y2="${bottom}"/>`;
+    for (const [t, v, isHigh] of shown) {
+      const past = t < now;
+      const time = this._clock(t);
+      const half = time.length * 3.1;
+      let cx = clamp(x(t), left + half, W - half - 2);
+      if (Math.abs(cx - nx) < half + 5) {
+        const aside = nx + (past ? -1 : 1) * (half + 5);
+        if (past && aside - half < left) continue;
+        cx = aside;
+      }
+      const cy = y(v * unit);
+      s += `<circle cx="${x(t)}" cy="${cy}" r="3.5" fill="${past ? '#878787' : '#257de0'}"/>
+        <text class="halo ${past ? '' : 'strong'}" x="${cx}" y="${cy + (isHigh ? -21 : 16)}" text-anchor="middle">${html(time)}</text>
+        <text class="halo" x="${cx}" y="${cy + (isHigh ? -8 : 29)}" text-anchor="middle">${this._length(v)}</text>`;
+    }
+    s += `<circle cx="${nx}" cy="${y(height(now) * unit)}" r="5.5" fill="#f47230"/>${this._nowBox(nx, 3, now, W)}`;
+    let tip = `Predicted tide, ${html(d.station)}. Touch the curve for any time.`;
+    if (this._at) {
+      const px = clamp(this._at.x, left, right);
+      const t = t0 + ((px - left) / (right - left)) * (t1 - t0);
+      const part = percent(t);
+      s += `<line class="cursor" x1="${px}" x2="${px}" y1="${top - 6}" y2="${bottom}"/><circle cx="${px}" cy="${y(height(t) * unit)}" r="4" fill="var(--primary-text-color)"/>`;
+      tip = html(`${this._format({ weekday: 'long' })(t)} ${this._clock(t)}: ${this._length(height(t))}${part === null ? '' : `, ${part}% max`}`);
+    }
+    const next = d.turns.find((t) => t[0] > now);
+    const rising = next ? next[2] : height(now + 60) > height(now);
+    const minutes = next ? Math.round((next[0] - now) / 60) : 0;
+    const lift = d.pressure_lift;
+    const pressure = lift != null && Math.abs(lift) >= 0.03
+      ? `<div class="note">${lift > 0 ? 'Low' : 'High'} air pressure may be ${lift > 0 ? 'raising' : 'lowering'} the sea by about ${this._length(Math.abs(lift))}.</div>` : '';
+    return `<div class="facts"><div><div class="label">Now, ${rising ? 'rising' : 'falling'}</div><div class="value">${this._length(height(now))} ${rising ? '↑' : '↓'}</div></div>
+      ${next ? `<div><div class="label">${next[2] ? 'High' : 'Low'} tide in ${Math.floor(minutes / 60)}h ${minutes % 60}m</div><div class="value">${html(this._clock(next[0]))}, ${this._length(next[1])}</div></div>` : ''}</div>
+      <svg data-drag="tide" viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Tide curve">${s}</svg><div class="tip">${tip}</div>${pressure}${d.free ? '' : '<div class="note">This station’s data is for non-commercial use (TICON-4, CC BY-NC 4.0).</div>'}`;
+  }
+}
+
+// ---- The sky ---------------------------------------------------------------------
+const EVENT_ICONS = {
+  meteors: 'mdi:star-shooting', conjunction: 'mdi:circle-multiple-outline', full_moon: 'mdi:moon-full',
+  season: 'mdi:white-balance-sunny', lunar_eclipse: 'mdi:moon-waning-crescent', solar_eclipse: 'mdi:weather-sunny-off',
+};
+
+class SkyCard extends EarthCard {
+  static card = 'sky';
+
+  static heading = 'Night sky';
+
+  static nothing = '';
+
+  _where(name, t) {
+    const d = this._data;
+    const track = d.tracks[name];
+    const x = clamp((t - d.start) / d.step, 0, track.length - 1);
+    const i = Math.min(track.length - 2, Math.floor(x));
+    const f = x - i;
+    const turn = ((track[i + 1][1] - track[i][1] + 540) % 360) - 180;
+    return [track[i][0] + f * (track[i + 1][0] - track[i][0]), (track[i][1] + f * turn + 360) % 360];
+  }
+
+  _paint(d, W, now) {
+    const end = d.start + (d.tracks.Moon.length - 1) * d.step;
+    const night = now >= d.start && now <= end;
+    const [tl, tr] = [58, W - 10];
+    let at = night ? now : d.view;
+    if (this._at) at = this._at.chart === 'when' ? d.start + clamp((this._at.x - tl) / (tr - tl), 0, 1) * (end - d.start) : this._picked ?? at;
+    else if (this._picked && this._kept) at = this._picked;
+    this._picked = at;
+
+    // The view: all round the horizon, with the side the planets cross in the middle.
+    const H = 210;
+    const ground = H - 24;
+    const middle = d.south ? 0 : 180;
+    const px = (az) => ((((az - middle + 540) % 360) / 360) * W);
+    const py = (alt) => ground - (clamp(alt, 0, 90) / 90) * (ground - 14);
+    let s = '<defs><linearGradient id="n" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0b1a2e"/><stop offset="1" stop-color="#1d3a5c"/></linearGradient></defs>'
+      + `<rect width="${W}" height="${H}" rx="10" fill="url(#n)"/>`;
+    for (const a of [30, 60]) s += `<line x1="0" x2="${W}" y1="${py(a)}" y2="${py(a)}" stroke="#fff" opacity="0.12"/><text x="4" y="${py(a) - 3}">${a}°</text>`;
+    const st = d.stars;
+    const sidereal = st.sidereal + ((at - st.at) / DAY) * 360.98565;
+    for (const [name, ra, dec, mag] of st.list) {
+      const hour = (sidereal - ra) * RAD;
+      const [la, de] = [st.latitude * RAD, dec * RAD];
+      const alt = Math.asin(Math.sin(la) * Math.sin(de) + Math.cos(la) * Math.cos(de) * Math.cos(hour)) / RAD;
+      if (alt < 1) continue;
+      const az = (Math.atan2(-Math.cos(de) * Math.sin(hour), Math.sin(de) * Math.cos(la) - Math.cos(de) * Math.sin(la) * Math.cos(hour)) / RAD + 360) % 360;
+      s += `<circle cx="${px(az).toFixed(1)}" cy="${py(alt).toFixed(1)}" r="${clamp(2.1 - mag * 0.5, 0.7, 2.6).toFixed(1)}" fill="#fff" opacity="0.85"><title>${html(name)}</title></circle>`;
+    }
+    const up = [];
+    for (const name of Object.keys(d.tracks)) {
+      let path = '';
+      let last = null;
+      for (const [alt, az] of d.tracks[name]) {
+        if (alt < 0) { last = null; continue; }
+        const p = [px(az), py(alt)];
+        path += `${last && Math.abs(p[0] - last[0]) < W / 3 ? 'L' : 'M'}${p[0].toFixed(1)} ${p[1].toFixed(1)}`;
+        last = p;
+      }
+      s += `<path d="${path}" fill="none" stroke="${COLORS[name]}" stroke-width="1.5" opacity="0.45"/>`;
+      const [alt, az] = this._where(name, at);
+      if (alt > 0) up.push({ name, alt, az, x: px(az), y: py(alt) });
+    }
+    s += `<rect y="${ground}" width="${W}" height="${H - ground}" fill="#0a1424"/><rect y="${ground - 1}" width="${W}" height="2" fill="#3c5a7d"/>`;
+    const names = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+    names.forEach((n, i) => {
+      const xx = px(i * 45);
+      if (xx > 8 && xx < W - 8) s += `<text class="${n.length === 1 ? 'strong' : ''}" x="${xx}" y="${H - 7}" text-anchor="middle">${n}</text>`;
+      else if (xx <= 8) s += `<text class="strong" x="5" y="${H - 7}">${n}</text><text class="strong" x="${W - 5}" y="${H - 7}" text-anchor="end">${n}</text>`;
+    });
+    const placed = [];
+    for (const b of up.sort((a, c) => a.y - c.y)) {
+      const r = b.name === 'Moon' ? 7 : 4.5;
+      s += b.name === 'Moon' ? `<g transform="translate(${b.x - 8} ${b.y - 8}) scale(0.16)">${this._moon(d)}</g>` : `<circle cx="${b.x}" cy="${b.y}" r="${r}" fill="${COLORS[b.name]}" stroke="#0b1a2e" stroke-width="1.5"/>`;
+      const w = b.name.length * 6.2;
+      const flip = b.x + w + 14 > W;
+      let ly = b.y + 4;
+      const lx = flip ? b.x - 11 : b.x + 11;
+      const clash = () => placed.some((q) => Math.abs(q.y - ly) < 12 && Math.abs(q.x - lx) < 60);
+      while (clash()) ly += 12;
+      placed.push({ x: lx, y: ly });
+      s += `<text class="strong" x="${lx}" y="${Math.min(ly, ground - 4)}" text-anchor="${flip ? 'end' : 'start'}">${b.name}</text>`;
+    }
+
+    // When each is up, from sunset to sunrise.
+    const rows = Object.keys(d.tracks);
+    const [rowH, rt] = [19, 6];
+    const cloudy = d.clouds.length > 2;
+    const rb = rt + (rows.length + (cloudy ? 1 : 0)) * rowH;
+    const TH = rb + 20;
+    const tx = (t) => tl + ((t - d.start) / (end - d.start)) * (tr - tl);
+    let g = `<rect x="${tl}" y="${rt}" width="${tr - tl}" height="${rb - rt}" rx="4" fill="var(--secondary-background-color, #eee)"/>`;
+    if (d.night.dark) g += `<rect x="${tx(d.night.dark)}" y="${rt}" width="${tx(d.night.dawn) - tx(d.night.dark)}" height="${rb - rt}" fill="#1d3a5c" opacity="0.28"/>`;
+    rows.forEach((name, i) => {
+      const y = rt + i * rowH;
+      g += `<text x="${tl - 6}" y="${y + 13.5}" text-anchor="end">${name}</text>`;
+      let from = null;
+      const track = d.tracks[name];
+      track.forEach(([alt], k) => {
+        const t = d.start + k * d.step;
+        if (alt > 0 && from === null) from = k ? t - d.step * (alt / (alt - track[k - 1][0])) : t;
+        const out = alt <= 0 && from !== null;
+        if (out || (from !== null && k === track.length - 1)) {
+          const to = out ? t - d.step * (alt / (alt - track[k - 1][0])) : t;
+          g += `<rect x="${tx(from).toFixed(1)}" y="${y + 5}" width="${Math.max(2, tx(to) - tx(from)).toFixed(1)}" height="9" rx="4" fill="${name === 'Moon' ? '#8d97a5' : COLORS[name]}"><title>${html(`${name}: ${this._clock(from)} to ${this._clock(to)}`)}</title></rect>`;
+          from = null;
+        }
+      });
+    });
+    if (cloudy) {
+      const y = rt + rows.length * rowH;
+      g += `<text x="${tl - 6}" y="${y + 13.5}" text-anchor="end">Clouds</text>`;
+      for (const [t, cover] of d.clouds) {
+        const [a, b] = [clamp(tx(t - 1800), tl, tr), clamp(tx(t + 1800), tl, tr)];
+        if (b > a) g += `<rect x="${a.toFixed(1)}" y="${y + 3}" width="${(b - a).toFixed(1)}" height="13" fill="var(--primary-text-color)" opacity="${(cover / 100 * 0.6).toFixed(2)}" shape-rendering="crispEdges"><title>${html(`${this._clock(t)}: ${Math.round(cover)}% cloud`)}</title></rect>`;
+      }
+    }
+    const every = (end - d.start) / HOUR > 13 || W < 360 ? 3 : 2;
+    for (let t = Math.ceil(d.start / 900) * 900; t < end; t += 900) {
+      const hour = this._hourOf(t);
+      if (hour % every === 0 && tx(t) > tl + 8 && tx(t) < tr - 8) g += `<line class="grid" x1="${tx(t)}" x2="${tx(t)}" y1="${rt}" y2="${rb}"/><text x="${tx(t)}" y="${rb + 14}" text-anchor="middle">${html(this._hourName(t))}</text>`;
+    }
+    if (night) g += `<line class="now" x1="${tx(now)}" x2="${tx(now)}" y1="${rt - 3}" y2="${rb}"/>`;
+    g += `<line class="cursor" x1="${tx(at)}" x2="${tx(at)}" y1="${rt - 3}" y2="${rb}"/>`;
+    const list = up.filter((b) => b.alt > 5).map((b) => b.name);
+    const cloudAt = d.clouds.find(([t]) => Math.abs(t - at) <= 1800);
+    const tip = `${this._clock(at)}: ${list.length ? `${list.join(', ')} up` : 'no planets up'}${cloudAt ? `, ${Math.round(cloudAt[1])}% cloud` : ''}`;
+
+    const m = d.moon;
+    const dayDate = this._format({ month: 'short', day: 'numeric' });
+    const dark = d.night.dark ? `${this._clock(d.night.dark)} to ${this._clock(d.night.dawn)}` : d.night.sunset ? 'Not fully dark tonight' : 'The Sun does not set or rise today';
+    const facts = `<div class="facts"><div><div class="label">Fully dark</div><div class="value">${html(dark)}</div></div>${d.night_cloud != null ? `<div><div class="label">Cloud tonight</div><div class="value">${d.night_cloud}%${d.night_cloud < 25 ? ', mostly clear' : d.night_cloud > 75 ? ', mostly cloudy' : ''}</div></div>` : ''}</div>`;
+    const phase = m.illumination > 98.5 ? 'Full' : m.illumination < 1.5 ? 'New' : Math.abs(m.illumination - 50) < 4 ? (m.waxing ? 'First quarter' : 'Last quarter') : `${m.waxing ? 'Waxing' : 'Waning'} ${m.illumination > 50 ? 'gibbous' : 'crescent'}`;
+    const moon = `<div class="moon"><svg viewBox="0 0 100 100" role="img" aria-label="The Moon tonight">${this._moon(d)}</svg><div><div class="value">${phase}, ${Math.round(m.illumination)}% lit</div>
+      <div class="label">Rises ${html(this._clock(m.rise))}, sets ${html(this._clock(m.set))}. ${m.next_full < m.next_new ? `Full ${html(dayDate(m.next_full))}, new ${html(dayDate(m.next_new))}` : `New ${html(dayDate(m.next_new))}, full ${html(dayDate(m.next_full))}`}</div></div></div>`;
+    const far = this._format({ month: 'short', day: 'numeric', year: 'numeric' });
+    const wanted = Number(this._config.events ?? 6);
+    const events = d.events.slice(0, wanted).map((e) => `<li><ha-icon icon="${EVENT_ICONS[e.kind] || 'mdi:star'}"></ha-icon><div><b>${html(e.title)}</b><div class="label">${html(e.detail)}${e.cloud != null ? `. Forecast: ${Math.round(e.cloud)}% cloud` : ''}</div></div>
+      <div class="when">${html(e.time - now > 300 * DAY ? far(e.time) : `${this._format({ weekday: 'short' })(e.time)} ${dayDate(e.time)}`)}<div class="label">${html(this._clock(e.time))}</div></div></li>`).join('');
+    const eclipses = d.events.filter((e, i) => i >= wanted && /eclipse/.test(e.kind));
+    const nextEclipse = eclipses.length ? `<div class="note">Next eclipse seen from here: ${html(eclipses[0].title.toLowerCase())}, ${html(far(eclipses[0].time))}.</div>` : '';
+    return `${facts}<svg class="night" viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="The sky at ${html(this._clock(at))}">${s}</svg>
+      <svg data-drag="when" viewBox="0 0 ${W} ${TH}" height="${TH}" role="img" aria-label="When the Moon and planets are up" style="margin-top:6px">${g}</svg>
+      <div class="tip">${html(tip)}${this._at ? '' : '. Slide along the bars for another time.'}</div>${moon}${events ? `<h3>Coming up</h3><ul>${events}</ul>` : ''}${nextEclipse}`;
+  }
+
+  // The lit part of the Moon as seen from this side of the equator, in a 100 by 100 box.
+  _moon(d) {
+    const lit = d.moon.illumination / 100;
+    const right = d.moon.waxing !== d.south;
+    const rx = Math.abs(1 - 2 * lit) * 46;
+    const outer = `M50 4A46 46 0 0 ${right ? 1 : 0} 50 96`;
+    const inner = `A${rx.toFixed(1)} 46 0 0 ${(lit > 0.5) === right ? 1 : 0} 50 4Z`;
+    return `<circle cx="50" cy="50" r="46" fill="#3a4656"/><path d="${outer}${inner}" fill="#e9ebee"/><circle cx="50" cy="50" r="46" fill="none" stroke="#8d97a5" stroke-width="2"/>`;
+  }
+
+  static getConfigForm() {
+    return {
+      schema: [{ name: 'title', selector: { text: {} } }, { name: 'events', default: 6, selector: { number: { min: 0, max: 20, mode: 'box' } } }],
+      computeLabel: (s) => (s.name === 'events' ? 'How many coming events' : 'Title (leave empty for none)'),
+    };
+  }
+
+  getCardSize() { return 13; }
+}
+
+// ---- Sunlight ------------------------------------------------------------------------
+const UV_BANDS = [[0, 3, 'Low'], [3, 6, 'Moderate'], [6, 8, 'High'], [8, 11, 'Very high'], [11, 99, 'Extreme']];
+const band = (v) => UV_BANDS.find(([a, b]) => Math.round(v) >= a && Math.round(v) < b)[2];
+
+class SunCard extends EarthCard {
+  static card = 'sun';
+
+  static heading = 'Sunlight';
+
+  static nothing = '';
+
+  _paint(d, W, now) {
+    const c = d.curve;
+    const clouds = c.some((p) => p[3] != null && p[1] > 0);
+    const H = 200;
+    const [left, right, top, bottom] = [36, W - 8, 34, H - 22];
+    const lit = c.filter((p) => p[1] > 0);
+    const [t0, t1] = lit.length ? [Math.floor((lit[0][0] - 1800) / 1800) * 1800, Math.ceil((lit.at(-1)[0] + 1800) / 1800) * 1800] : [c[0][0], c.at(-1)[0]];
+    const x = (t) => left + ((t - t0) / (t1 - t0)) * (right - left);
+    const most = Math.max(4, Math.ceil(Math.max(...c.map((p) => p[1])) + 0.5));
+    const y = (v) => bottom - (v / most) * (bottom - top);
+    const value = (t, k) => {
+      const q = clamp((t - c[0][0]) / 900, 0, c.length - 1);
+      const i = Math.min(c.length - 2, Math.floor(q));
+      return c[i][k] == null || c[i + 1][k] == null ? null : c[i][k] + (q - i) * (c[i + 1][k] - c[i][k]);
+    };
+    let s = '';
+    for (const [a, , name] of UV_BANDS) {
+      if (a >= most) continue;
+      s += `<line class="${a ? 'grid' : 'axis'}" x1="${left}" x2="${right}" y1="${y(a)}" y2="${y(a)}"/><text x="${left - 6}" y="${y(a) + 4}" text-anchor="end">${a}</text>`;
+      if (y(a) - 5 > top - 6) s += `<text x="${left + 4}" y="${y(a) - 5}">${name}</text>`;
+    }
+    const pts = c.filter((p) => p[0] >= t0 && p[0] <= t1);
+    const path = line(pts.map((p) => [x(p[0]), y(p[1])]));
+    s += `<path d="${path}L${x(pts.at(-1)[0])} ${bottom}L${x(pts[0][0])} ${bottom}Z" fill="#f2a600" opacity="0.18"/><path d="${path}" fill="none" stroke="#d28e05" stroke-width="2.5"/>`;
+    if (clouds) {
+      let p = ''; let on = false;
+      for (const q of pts) { if (q[3] == null) { on = false; continue; } p += `${on ? 'L' : 'M'}${x(q[0]).toFixed(1)} ${y(q[3]).toFixed(1)}`; on = true; }
+      s += `<path d="${p}" fill="none" stroke="#257de0" stroke-width="2.5" stroke-dasharray="6 3"/>`;
+    }
+    const every = (t1 - t0) / HOUR > 13 || W < 360 ? 3 : 2;
+    for (let t = t0; t <= t1; t += 900) {
+      const hour = this._hourOf(t);
+      if (hour % every === 0 && x(t) > left + 6 && x(t) < right - 10) s += `<text x="${x(t)}" y="${bottom + 16}" text-anchor="middle">${hour === 12 ? 'Noon' : html(this._hourName(t))}</text>`;
+    }
+    if (now > t0 && now < t1) s += `<line class="now" x1="${x(now)}" x2="${x(now)}" y1="20" y2="${bottom}"/><circle cx="${x(now)}" cy="${y(value(now, 1))}" r="5" fill="#f47230"/>${this._nowBox(x(now), 1, now, W)}`;
+    let tip = 'UV index today. Touch the curve for any time.';
+    if (this._at?.chart === 'uv') {
+      const px = clamp(this._at.x, left, right);
+      const t = t0 + ((px - left) / (right - left)) * (t1 - t0);
+      const cloudy = value(t, 3);
+      s += `<line class="cursor" x1="${px}" x2="${px}" y1="${top}" y2="${bottom}"/><circle cx="${px}" cy="${y(value(t, 1))}" r="4" fill="var(--primary-text-color)"/>`;
+      tip = `${this._clock(t)}: UV ${value(t, 1).toFixed(1)}, ${Math.round(value(t, 2))} W/m² in a clear sky${cloudy == null ? '' : `; UV ${cloudy.toFixed(1)} with clouds`}`;
+    }
+
+    // A year of days: each column runs from sunrise (bottom) to sunset (top).
+    const YH = 150;
+    const [yt, yb] = [6, YH - 18];
+    const wx = (t) => left + ((t - d.year[0][0]) / (364 * DAY)) * (right - left);
+    const hy = (h) => yb - (h / 24) * (yb - yt);
+    let g = `<rect x="${left}" y="${yt}" width="${right - left}" height="${yb - yt}" fill="#1d3a5c" opacity="0.75"/>`;
+    const days = d.year.filter((q) => q[1] != null && q[2] != null);
+    let run = [];
+    const flush = () => {
+      if (run.length > 1) g += `<path d="${line(run.map((q) => [wx(q[0]), hy(q[3])]))}${run.slice().reverse().map((q) => `L${wx(q[0]).toFixed(1)} ${hy(q[4]).toFixed(1)}`).join('')}Z" fill="#f2c14e"/>`;
+      run = [];
+    };
+    for (const q of days) {
+      const [a, b] = [this._hourOf(q[1]), this._hourOf(q[2])];
+      const row = [...q, a, b < a ? 24 : b];
+      if (run.length && q[0] - run.at(-1)[0] > 8 * DAY) flush();
+      run.push(row);
+    }
+    flush();
+    for (const h of [6, 12, 18]) g += `<line x1="${left}" x2="${right}" y1="${hy(h)}" y2="${hy(h)}" stroke="#fff" opacity="0.35"/><text x="${left - 5}" y="${hy(h) + 4}" text-anchor="end">${h === 12 ? 'Noon' : html(this._hourName(d.today + h * HOUR))}</text>`;
+    let month = '';
+    for (let t = d.year[0][0]; t < d.year[0][0] + 364 * DAY; t += DAY) {
+      const name = this._format({ month: 'narrow' })(t) + this._format({ month: 'numeric' })(t);
+      if (month && name !== month && wx(t) < right - 8) g += `<line x1="${wx(t)}" x2="${wx(t)}" y1="${yt}" y2="${yb}" stroke="#fff" opacity="0.18"/><text x="${wx(t + 14 * DAY)}" y="${yb + 14}" text-anchor="middle">${wx(t + 14 * DAY) < right ? html(this._format({ month: 'narrow' })(t)) : ''}</text>`;
+      month = name;
+    }
+    const long = (t) => { const s2 = Math.round(t / 60); return `${Math.floor(s2 / 60)}h ${s2 % 60}m`; };
+    let yearTip = 'Daylight through the year, starting today. Touch for any date.';
+    const hit = this._at?.chart === 'year' ? d.year.reduce((a, b) => (Math.abs(wx(b[0]) - this._at.x) < Math.abs(wx(a[0]) - this._at.x) ? b : a)) : null;
+    if (hit) {
+      g += `<line x1="${wx(hit[0])}" x2="${wx(hit[0])}" y1="${yt}" y2="${yb}" stroke="#fff" stroke-width="1.5"/>`;
+      yearTip = `${this._format({ month: 'long', day: 'numeric' })(hit[0])}: ${hit[1] && hit[2] && hit[2] - hit[1] < DAY ? `${this._clock(hit[1])} to ${this._clock(hit[2])}, ${long(hit[2] - hit[1])} of daylight` : 'no sunrise or sunset'}`;
+    }
+    const burn = d.burn?.[d.skin];
+    const uv = d.uv ?? 0;
+    return `<div class="facts"><div><div class="label">UV now${d.cloud != null ? ' (clouds)' : ''}</div><div class="value">${uv.toFixed(1)} ${band(uv).toLowerCase()}</div></div>
+      <div><div class="label">Clear-sky peak</div><div class="value">${d.uv_peak.toFixed(1)} ${band(d.uv_peak).toLowerCase()}</div></div>
+      <div><div class="label">Sunburn in about</div><div class="value">${burn ? (burn > 240 ? 'over 4 h' : `${burn} min`) : '–'}</div></div></div>
+      <svg data-drag="uv" viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="UV index through the day">${s}</svg>
+      ${clouds ? '<div class="legend"><span><i style="background:#d28e05"></i>Clear sky</span><span><i style="background:#257de0"></i>With forecast clouds</span></div>' : ''}<div class="tip">${html(tip)}</div>
+      <h3>Daylight: ${html(this._clock(d.sunrise))} to ${html(this._clock(d.sunset))}${d.sunrise && d.sunset && d.sunset > d.sunrise ? `, ${long(d.sunset - d.sunrise)}` : ''}</h3>
+      <svg data-drag="year" viewBox="0 0 ${W} ${YH}" height="${YH}" role="img" aria-label="Sunrise and sunset through the year">${g}</svg><div class="tip">${html(yearTip)}</div>
+      <div class="note">Sunburn time is a rough estimate for unprotected skin of type ${d.skin}. Water, sand and snow make it shorter.</div>`;
+  }
+
+  getCardSize() { return 9; }
+}
+
+for (const [type, element, name, description] of [
+  ['earth-universe-tide-card', TideCard, 'Earth & Universe: Tides', 'The tide curve for the station nearest home'],
+  ['earth-universe-sky-card', SkyCard, 'Earth & Universe: Night sky', 'Tonight’s Moon and planets, and what is coming up'],
+  ['earth-universe-sun-card', SunCard, 'Earth & Universe: Sunlight', 'UV through the day and daylight through the year'],
+]) {
+  if (!customElements.get(type)) customElements.define(type, element);
+  window.customCards = window.customCards || [];
+  if (!window.customCards.some((c) => c.type === type)) window.customCards.push({ type, name, description, preview: true, documentationURL: 'https://github.com/FortranFour/earth-universe' });
+}

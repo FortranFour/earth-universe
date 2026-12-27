@@ -1,0 +1,14 @@
+"""Names used across Earth & Universe."""
+
+DOMAIN = "earth_universe"
+VERSION = "0.1.0"
+
+CONF_STATION = "station"
+CONF_WEATHER = "weather"
+CONF_SKIN = "skin"
+
+AUTOMATIC = "automatic"
+NO_TIDES = "none"
+# An automatic tide station has to be this close to home.
+TIDE_REACH_KM = 100
+DEFAULT_SKIN = 2
