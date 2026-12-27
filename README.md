@@ -29,7 +29,7 @@ The sky card also takes `events`, how many coming events to list (6).
 ## How good is it?
 
 - **Tides** agree with NOAA's own predictions within about 2 minutes and 0.03 ft at La Jolla, Seattle, Boston, Honolulu, East Point and Indian Key, and within 0.1 ft of a 23 ft tide at Anchorage, where a slow high can be 7 minutes off. Outside the US they have not been compared with official tables.
-- **Tidal currents** agree with NOAA within 3 minutes and 0.03 knots at four of the six stations compared. The weakest was Galveston, at 17 minutes and 0.15 knots.
+- **Tidal currents** agree with NOAA within 3 minutes and 0.03 knots at five of the seven stations compared. The weakest was Galveston, at 17 minutes and 0.15 knots.
 - Storms, wind and river flow are not in any of these predictions.
 - **Positions and eclipses** come from [PyEphem](https://rhodesmill.org/pyephem/), normally good to about a minute for rising and setting.
 - **UV and solar power** are for a cloudless day with typical ozone. Real values are often lower. The clouds are an estimate.
