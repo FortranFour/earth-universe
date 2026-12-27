@@ -15,6 +15,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EVENT_CORE_CONFIG_UPDATE, Platform
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.typing import ConfigType
 
 from .const import DOMAIN, VERSION
@@ -44,6 +45,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: EarthConfigEntry) -> bool:
     """Start calculating."""
     coordinator = EarthCoordinator(hass, entry)
+    if coordinator.weather:
+        entry.async_on_unload(
+            async_track_state_change_event(hass, coordinator.weather, coordinator.async_weather_changed)
+        )
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
     entry.async_on_unload(entry.add_update_listener(_async_reload))
@@ -85,7 +90,8 @@ async def ws_card(
         if msg.get("place") in (None, "", entry.entry_id):
             data = await hass.async_add_executor_job(CARDS[msg["card"]], entry.runtime_data)
             if data is not None:
-                data |= {"zone": str(entry.runtime_data.zone), "home": entry.runtime_data.home}
+                data |= {"zone": str(entry.runtime_data.zone), "home": entry.runtime_data.home,
+                         "waiting": entry.runtime_data.waiting}
             connection.send_result(msg["id"], data)
             return
     connection.send_error(msg["id"], "not_ready", "Earth & Universe is not set up or running")

@@ -9,8 +9,8 @@ from typing import Any
 
 from homeassistant.components.weather import DOMAIN as WEATHER_DOMAIN, WeatherEntityFeature
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_LATITUDE, CONF_LOCATION, CONF_LONGITUDE, CONF_TIME_ZONE
-from homeassistant.core import HomeAssistant
+from homeassistant.const import CONF_LATITUDE, CONF_LOCATION, CONF_LONGITUDE, CONF_TIME_ZONE, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
@@ -30,7 +30,7 @@ from .const import (
     TIDE_REACH_KM,
 )
 from .currents import EBB, FLOOD, SLACK, CurrentModel, CurrentStation, load_current
-from .sky import FAINT_PLANETS, PLANETS, Event, Sky
+from .sky import FAINT_PLANETS, PLANETS, Event as SkyEvent, Sky
 from .tides import Station, TideModel, Turn, load_station
 
 _LOGGER = logging.getLogger(__name__)
@@ -38,6 +38,7 @@ _LOGGER = logging.getLogger(__name__)
 DAY = 86400.0
 # Air pressure at which the sea stands at its predicted height, in hPa.
 MEAN_PRESSURE = 1013.25
+NOT_READY = (STATE_UNAVAILABLE, STATE_UNKNOWN)
 
 type EarthConfigEntry = ConfigEntry[EarthCoordinator]
 
@@ -63,7 +64,7 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.tide: TideModel | None = None
         self.current_station: CurrentStation | None = None
         self.current: CurrentModel | None = None
-        self.events: list[Event] = []
+        self.events: list[SkyEvent] = []
         self.pools: list[Turn] = []
         self.clouds: list[tuple[float, float]] = []
         self._events_on: Any = None
@@ -127,7 +128,6 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except HomeAssistantError as err:
             _LOGGER.debug("No cloud forecast: %s", err)
             return
-        self._forecast_at = now
         hours = []
         for hour in (answer or {}).get(self.weather, {}).get("forecast") or []:
             when = dt_util.parse_datetime(str(hour.get("datetime")))
@@ -135,6 +135,24 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if when is not None and isinstance(cover, int | float):
                 hours.append((dt_util.as_utc(when).timestamp(), float(cover)))
         self.clouds = sorted(hours)
+        # An empty forecast is asked for again at the next update.
+        if hours:
+            self._forecast_at = now
+
+    @callback
+    def async_weather_changed(self, event: Event[EventStateChangedData]) -> None:
+        """The weather often starts later than this does: use it as soon as it is there."""
+        old, new = event.data["old_state"], event.data["new_state"]
+        if new is None or new.state in NOT_READY or (old is not None and old.state not in NOT_READY):
+            return
+        self._forecast_at = 0.0
+        self.hass.async_create_task(self.async_refresh())
+
+    @property
+    def waiting(self) -> bool:
+        """Whether a weather entity was chosen that is not there yet."""
+        state = self.hass.states.get(self.weather) if self.weather else None
+        return bool(self.weather) and (state is None or state.state in NOT_READY)
 
     def cloud_at(self, when: float) -> float | None:
         """Forecast cloud cover in percent, if the forecast reaches that far."""

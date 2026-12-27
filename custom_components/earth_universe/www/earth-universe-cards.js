@@ -132,9 +132,10 @@ class EarthCard extends HTMLElement {
   connectedCallback() {
     this._timer = setInterval(() => {
       if (document.hidden) return;
-      if (Date.now() - (this._loaded || 0) > 5 * MINUTE) this._load();
+      // Sooner while the weather is still starting.
+      if (this._data?.waiting || Date.now() - (this._loaded || 0) > 5 * MINUTE) this._load();
       else this._draw();
-    }, MINUTE);
+    }, MINUTE / 4);
     this._resize = new ResizeObserver(() => {
       const width = Math.round(this._body?.clientWidth || 0);
       if (width && width !== this._width) { this._width = width; this._draw(); }

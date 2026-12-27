@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.1
+
+- After a restart, clouds and air pressure appear as soon as the weather entity is ready, instead of up to five minutes later.
+
 ## 0.4.0
 
 - Every card can start with a summary: the main points in plain words, in a capsule tinted with your theme's color. It is off unless you turn it on, with *Summary at the top* in the card editor or `summary: true`.
