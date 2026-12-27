@@ -42,6 +42,14 @@ def solar_power(sun_altitude: float) -> float:
     return 1098 * height * exp(-0.057 / height) if height > 0.01 else 0.0
 
 
+def uv_level(index: float) -> str:
+    """The World Health Organization's name for it."""
+    for least, name in ((11, "extreme"), (8, "very_high"), (6, "high"), (3, "moderate")):
+        if round(index) >= least:
+            return name
+    return "low"
+
+
 def cloud_factor(cover: float) -> tuple[float, float]:
     """What clouds let through, of UV and of solar power. Cover is 0 to 100.
 

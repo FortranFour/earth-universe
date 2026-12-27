@@ -16,6 +16,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.earth_universe import sun
 from custom_components.earth_universe.const import DOMAIN
 from custom_components.earth_universe.sky import Sky
+from custom_components.earth_universe.solar import Panels
 
 NOW = os.environ.get("CARD_NOW", "2026-12-27 15:30:00+00:00")
 
@@ -214,6 +215,77 @@ def test_sunburn():
     flat = [[i * 900.0, 8.0, 0, None, None] for i in range(20)]
     assert sun.burn_minutes(flat, 100, 2) == 21
     assert sun.burn_minutes([[t, 0.1, 0, None, None] for t, *_ in flat], 0, 1) is None
+
+
+def test_solar_panels_learn_shade():
+    """Panels that make 3 kW in full sun, but are in shade until 18:00 UTC."""
+    sky = Sky(32.867, -117.257, 5)
+    first = 1797321600  # 15 December 2026, midnight in California: 08:00 UTC
+    clear = Panels(lambda t: sky.altitude("Sun", t), [])
+
+    def makes(start):
+        return 3 * clear.sunlight(start) * (0.1 if start % 86400 / 3600 < 18 else 1)
+
+    # Four of the days are overcast.
+    made = [(first + h * 3600, makes(first + h * 3600) * (0.2 if h // 24 in (2, 3, 7, 11) else 1)) for h in range(14 * 24)]
+    panels = Panels(lambda t: sky.altitude("Sun", t), made)
+    day = [first + (14 * 24 + h) * 3600 for h in range(24)]
+    assert sum(panels.energy(t, 0) for t in day) == pytest.approx(sum(map(makes, day)), rel=0.02)
+    assert panels.energy(day[9], None) < panels.energy(day[10], None) / 4
+    assert sum(panels.energy(t, 100) for t in day) == pytest.approx(sum(map(makes, day)) / 4, rel=0.02)
+    assert panels.power(day[4], 0) == 0
+    assert not Panels(lambda t: 40.0, made[:24]).share
+
+
+async def test_solar_forecast(home, monkeypatch):
+    """Through the integration, with the history a recorder would give."""
+    from custom_components.earth_universe import energy
+
+    entry = await start(home, solar="sensor.panels")
+    assert home.states.get("sensor.solar_panels_energy_today").state == "unknown"
+    assert await energy.async_get_solar_forecast(home, entry.entry_id) is None
+    c = entry.runtime_data
+    begin = c._midnight(dt_util.utcnow().timestamp()) - 14 * 86400
+    bare = Panels(lambda t: c.sky.altitude("Sun", t), [])
+    c.panels = Panels(lambda t: c.sky.altitude("Sun", t), [(begin + h * 3600, 2 * bare.sunlight(begin + h * 3600)) for h in range(14 * 24)])
+    await c.async_refresh()
+    await home.async_block_till_done()
+    today = float(home.states.get("sensor.solar_panels_energy_today").state)
+    assert 5 < today < 9
+    assert float(home.states.get("sensor.solar_panels_energy_left_today").state) == pytest.approx(today, abs=0.3)
+    hours = (await energy.async_get_solar_forecast(home, entry.entry_id))["wh_hours"]
+    assert len(hours) == 72 and sum(list(hours.values())[:24]) == pytest.approx(today * 1000, abs=30)
+
+
+async def test_solar_history(recorder_mock, home):
+    """Read from a real recorder, where the meter counts in Wh."""
+    from homeassistant.components.recorder.statistics import async_import_statistics
+    from homeassistant.components.recorder.models import StatisticMeanType
+    from pytest_homeassistant_custom_component.components.recorder.common import async_wait_recording_done
+
+    sky = Sky(32.867, -117.257, 5)
+    bare = Panels(lambda t: sky.altitude("Sun", t), [])
+    now = dt_util.utcnow().replace(minute=0, second=0, microsecond=0)
+    total, rows = 0.0, []
+    for h in range(16 * 24, 0, -1):
+        when = now - timedelta(hours=h)
+        total += 2000 * bare.sunlight(when.timestamp())
+        rows.append({"start": when, "state": total, "sum": total})
+    async_import_statistics(home, {
+        "source": "recorder", "statistic_id": "sensor.panels", "name": None, "unit_of_measurement": "Wh",
+        "unit_class": "energy", "has_sum": True, "has_mean": False, "mean_type": StatisticMeanType.NONE}, rows)
+    await async_wait_recording_done(home)
+    entry = await start(home, solar="sensor.panels")
+    c = entry.runtime_data
+    assert c.panels.days == 14
+    assert all(share == pytest.approx(2, rel=0.02) for share in c.panels.share.values())
+    assert 5 < c.data["solar"]["today"] < 9
+
+
+async def test_uv_level(home):
+    await start(home)
+    assert home.states.get("sensor.sunlight_uv_level").state == "low"
+    assert [sun.uv_level(v) for v in (2.4, 2.6, 5.6, 8, 11)] == ["low", "moderate", "high", "very_high", "extreme"]
 
 
 def test_moonlight():

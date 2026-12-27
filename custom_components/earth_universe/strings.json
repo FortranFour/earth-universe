@@ -20,13 +20,15 @@
           "station": "Tides",
           "current": "Tidal current (US waters)",
           "weather": "Local weather (optional)",
-          "skin": "Skin type, for time to sunburn"
+          "skin": "Skin type, for time to sunburn",
+          "solar": "Solar panel energy meter (optional)"
         },
         "data_description": {
           "station": "The closest tide station, unless you choose another.",
           "current": "The closest station within 25 km (15 miles). Currents differ from one channel to the next, so choose the one you care about.",
           "weather": "Adds clouds to the night sky, UV and solar power, and air pressure to the tides. Without it everything still works, for a clear sky.",
-          "skin": "An estimate for unprotected skin. It is not medical advice."
+          "skin": "An estimate for unprotected skin. It is not medical advice.",
+          "solar": "Forecasts what your panels will make, by learning from the last two weeks of this meter. Nothing to fill in about the panels."
         }
       }
     }
@@ -39,13 +41,15 @@
           "station": "Tides",
           "current": "Tidal current (US waters)",
           "weather": "Local weather (optional)",
-          "skin": "Skin type, for time to sunburn"
+          "skin": "Skin type, for time to sunburn",
+          "solar": "Solar panel energy meter (optional)"
         },
         "data_description": {
           "station": "The closest tide station, unless you choose another.",
           "current": "The closest station within 25 km (15 miles). Currents differ from one channel to the next, so choose the one you care about.",
           "weather": "Adds clouds to the night sky, UV and solar power, and air pressure to the tides. Without it everything still works, for a clear sky.",
-          "skin": "An estimate for unprotected skin. It is not medical advice."
+          "skin": "An estimate for unprotected skin. It is not medical advice.",
+          "solar": "Forecasts what your panels will make, by learning from the last two weeks of this meter. Nothing to fill in about the panels."
         }
       }
     }
@@ -204,6 +208,34 @@
       },
       "golden_hour": {
         "name": "Next golden hour"
+      },
+      "uv_level": {
+        "name": "UV level",
+        "state": {
+          "low": "Low",
+          "moderate": "Moderate",
+          "high": "High",
+          "very_high": "Very high",
+          "extreme": "Extreme"
+        }
+      },
+      "solar_today": {
+        "name": "Energy today"
+      },
+      "solar_left": {
+        "name": "Energy left today"
+      },
+      "solar_tomorrow": {
+        "name": "Energy tomorrow"
+      },
+      "solar_this_hour": {
+        "name": "Energy this hour"
+      },
+      "solar_next_hour": {
+        "name": "Energy next hour"
+      },
+      "solar_power": {
+        "name": "Power now"
       }
     },
     "calendar": {

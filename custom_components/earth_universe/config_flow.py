@@ -27,6 +27,7 @@ from .const import (
     AUTOMATIC,
     CONF_CURRENT,
     CONF_SKIN,
+    CONF_SOLAR,
     CONF_STATION,
     CONF_WEATHER,
     CURRENT_REACH_KM,
@@ -44,6 +45,18 @@ def _likely_weather(hass: HomeAssistant) -> str | None:
     for state in hass.states.async_all("weather"):
         if state.attributes.get("supported_features", 0) & WeatherEntityFeature.FORECAST_HOURLY:
             return state.entity_id
+    return None
+
+
+async def _likely_solar(hass: HomeAssistant) -> str | None:
+    """The solar meter of the Energy dashboard, to suggest."""
+    if "energy" not in hass.config.components:
+        return None
+    from homeassistant.components.energy.data import async_get_manager
+
+    for source in ((await async_get_manager(hass)).data or {}).get("energy_sources", []):
+        if source["type"] == "solar" and source["stat_energy_from"].startswith("sensor."):
+            return source["stat_energy_from"]
     return None
 
 
@@ -75,6 +88,7 @@ async def _schema(
         return SelectSelector(SelectSelectorConfig(options=choices, mode=SelectSelectorMode.DROPDOWN))
 
     weather = options.get(CONF_WEATHER) or (_likely_weather(hass) if first else None)
+    solar = options.get(CONF_SOLAR) or (await _likely_solar(hass) if first else None)
     return vol.Schema(
         {
             vol.Required(CONF_STATION, default=options.get(CONF_STATION, AUTOMATIC)): await pick(
@@ -85,6 +99,9 @@ async def _schema(
             ),
             vol.Optional(CONF_WEATHER, description={"suggested_value": weather}): EntitySelector(
                 EntitySelectorConfig(domain="weather")
+            ),
+            vol.Optional(CONF_SOLAR, description={"suggested_value": solar}): EntitySelector(
+                EntitySelectorConfig(domain="sensor", device_class="energy")
             ),
             vol.Required(CONF_SKIN, default=str(options.get(CONF_SKIN, DEFAULT_SKIN))): SelectSelector(
                 SelectSelectorConfig(options=[str(i) for i in range(1, 7)], translation_key="skin")

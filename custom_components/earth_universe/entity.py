@@ -8,7 +8,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import DOMAIN
 from .coordinator import EarthCoordinator
 
-DEVICES = {"tides": "Tides", "currents": "Tidal current", "sky": "Sky", "sun": "Sunlight"}
+DEVICES = {"tides": "Tides", "currents": "Tidal current", "sky": "Sky", "sun": "Sunlight", "solar": "Solar panels"}
 
 
 class EarthEntity(CoordinatorEntity[EarthCoordinator]):

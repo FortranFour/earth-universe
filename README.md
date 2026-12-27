@@ -16,6 +16,7 @@ By day in a light theme, with the optional summary at the top of each card:
 | **Tidal currents** | When the water runs in, turns and runs out, and how fast, from 2,561 stations in US waters. The closest one within 25 km is chosen for you. |
 | **Night sky** | Where the Moon and planets are tonight and when they are up; meteor showers, eclipses and close pairings seen from your home; a calendar of them all; five weeks of the Moon. |
 | **Sunlight** | The UV index and solar power under a clear sky, twilight, golden hour, and daylight through the year. |
+| **Solar panels** | What your panels will make today and tomorrow, for the Energy dashboard and as sensors. Choose their energy meter; nothing else to fill in. |
 | **Time to sunburn** | A slider over the six skin types of the Fitzpatrick scale, and how long each can be in today's sun. Drag the start time to see how much the hour matters. |
 
 If you choose a weather entity, clouds are added to the night sky, UV and solar power, and air pressure to the tides. That part is as local as your weather is; the rest needs no network at all.
@@ -38,6 +39,11 @@ The sky card also takes `events`, how many coming events to list (6).
 
 **Another place**, such as a holiday home: add the integration again and choose the location and its time zone. Each card then has a *Place* choice.
 
+## Solar panels in the Energy dashboard
+
+1. In the options of Earth & Universe, choose your *solar panel energy meter*. If the Energy dashboard already has one, it is filled in when you first set this up.
+2. In *Settings → Dashboards → Energy*, edit the solar panels, and under the production forecast choose *Earth & Universe*.
+
 ## How good is it?
 
 - **Tides** agree with NOAA's own predictions within about 2 minutes and 0.03 ft at La Jolla, Seattle, Boston, Honolulu, East Point and Indian Key, and within 0.1 ft of a 23 ft tide at Anchorage, where a slow high can be 7 minutes off. Outside the US they have not been compared with official tables.
@@ -45,6 +51,7 @@ The sky card also takes `events`, how many coming events to list (6).
 - Storms, wind and river flow are not in any of these predictions.
 - **Positions and eclipses** come from [PyEphem](https://rhodesmill.org/pyephem/), normally good to about a minute for rising and setting.
 - **UV and solar power** are for a cloudless day with typical ozone. Real values are often lower. The clouds are an estimate.
+- **The solar forecast** learns, for each hour of the day, how much of a clear sky's sunlight your panels turned into energy over the last 14 days, so shade counts. Tested on a year of one shaded roof in California, without knowing the clouds, 7 days in 10 came within 10% of what the panels made. It needs a few days of history, and a long run of bad weather makes it too low for a while.
 - **Moonlight** is for a clear sky, after Krisciunas and Schaefer (1991).
 - **Meteor showers** are from the International Meteor Organization's 2027 calendar.
 - **Time to sunburn** follows the UV through the day, with the forecast clouds if there are any. It uses doses toward the low end of [published ranges](https://pmc.ncbi.nlm.nih.gov/articles/PMC7379718/) for each skin type, so it leans short. It is a rough guide for skin without sunscreen, not medical advice. People of one type differ, and UV harms every skin type before it shows.

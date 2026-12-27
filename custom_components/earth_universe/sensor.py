@@ -13,7 +13,17 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import DEGREE, LIGHT_LUX, PERCENTAGE, UnitOfIrradiance, UnitOfLength, UnitOfSpeed, UnitOfTime
+from homeassistant.const import (
+    DEGREE,
+    LIGHT_LUX,
+    PERCENTAGE,
+    UnitOfEnergy,
+    UnitOfIrradiance,
+    UnitOfLength,
+    UnitOfPower,
+    UnitOfSpeed,
+    UnitOfTime,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
@@ -22,6 +32,7 @@ from homeassistant.util import dt as dt_util
 from .coordinator import EarthConfigEntry, EarthCoordinator
 from .entity import EarthEntity
 from .sky import FAINT_PLANETS, PLANETS
+from .sun import uv_level
 
 
 def _time(when: float | None) -> datetime | None:
@@ -253,6 +264,10 @@ NIGHT_CLOUD = EarthSensorDescription(
 
 SUN = (
     EarthSensorDescription(
+        key="uv_level", translation_key="uv_level", device="sun", device_class=SensorDeviceClass.ENUM,
+        options=["low", "moderate", "high", "very_high", "extreme"], value=lambda c: uv_level(c.data["uv"]),
+    ),
+    EarthSensorDescription(
         key="daylight", translation_key="daylight", device="sun", device_class=SensorDeviceClass.DURATION,
         native_unit_of_measurement=UnitOfTime.HOURS, suggested_display_precision=2,
         value=lambda c: None if (long := c.data["day"]["length"]) is None else round(long / 3600, 3),
@@ -289,6 +304,23 @@ SUN = (
         more=lambda c: {f"skin_type_{skin}": minutes for skin, minutes in c.data["burn"].items()},
     ),
 )
+
+
+def _solar(key: str) -> Callable[[EarthCoordinator], Any]:
+    return lambda c: (c.data.get("solar") or {}).get(key)
+
+
+SOLAR = (
+    *(EarthSensorDescription(
+        key=f"solar_{key}", translation_key=f"solar_{key}", device="solar", device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR, suggested_display_precision=1, value=_solar(key),
+    ) for key in ("today", "left", "tomorrow", "this_hour", "next_hour")),
+    EarthSensorDescription(
+        key="solar_power", translation_key="solar_power", device="solar", device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT, native_unit_of_measurement=UnitOfPower.WATT,
+        suggested_display_precision=0, value=_solar("power"), more=lambda c: {"days_learned_from": _solar("days")(c)},
+    ),
+)
 CLOUDY_SUN = (
     EarthSensorDescription(
         key="uv", translation_key="uv", device="sun", state_class=SensorStateClass.MEASUREMENT,
@@ -309,6 +341,8 @@ async def async_setup_entry(
     """Add the sensors that apply here."""
     coordinator = entry.runtime_data
     wanted = [*SKY, *SUN]
+    if coordinator.solar:
+        wanted += SOLAR
     if coordinator.station is not None:
         wanted += TIDES
         if coordinator.pools:

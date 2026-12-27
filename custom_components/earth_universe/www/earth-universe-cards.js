@@ -479,12 +479,13 @@ class CurrentCard extends EarthCard {
     const next = d.moments.find((m) => m[0] > now && m[2] === 'slack');
     const minutes = next ? Math.round((next[0] - now) / 60) : 0;
     const metric = this._hass?.config?.unit_system?.length === 'km';
-    const away = metric ? `${d.distance.toFixed(0)} km` : `${(d.distance * 0.621371).toFixed(0)} miles`;
+    // A public page leaves the distance out: it would tell where the house is.
+    const away = d.distance == null ? '' : `, ${metric ? `${d.distance.toFixed(0)} km` : `${(d.distance * 0.621371).toFixed(0)} miles`} ${d.home === false ? 'away' : 'from home'}`;
     return `<div class="facts"><div><div class="label">Now${Math.abs(v) >= 0.1 && toward != null ? `, toward the ${compass(toward)}` : ''}</div><div class="value">${kind(v)}, ${kn(v)}</div></div>
       ${next ? `<div><div class="label">Slack water in ${Math.floor(minutes / 60)}h ${minutes % 60}m</div><div class="value">${html(this._clock(next[0]))}</div></div>` : ''}</div>
       <svg data-drag="current" viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Tidal current">${s}</svg>
       <div class="legend"><span><i style="background:${FLOW.flood}"></i>Flood, coming in</span><span><i style="background:${FLOW.ebb}"></i>Ebb, going out</span></div><div class="tip">${html(tip)}</div>
-      <div class="note">Predicted at ${html(d.station)}, ${away} ${d.home === false ? 'away' : 'from home'}. The next channel may differ. Not for navigation.</div>`;
+      <div class="note">Predicted at ${html(d.station)}${away}. The next channel may differ. Not for navigation.</div>`;
   }
 }
 

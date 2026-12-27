@@ -22,6 +22,7 @@ from .const import (
     AUTOMATIC,
     CONF_CURRENT,
     CONF_SKIN,
+    CONF_SOLAR,
     CONF_STATION,
     CONF_WEATHER,
     CURRENT_REACH_KM,
@@ -32,6 +33,7 @@ from .const import (
 )
 from .currents import EBB, FLOOD, SLACK, CurrentModel, CurrentStation, load_current
 from .sky import FAINT_PLANETS, PLANETS, Event as SkyEvent, Sky
+from .solar import LEARN_DAYS, Panels
 from .tides import Station, TideModel, Turn, load_station
 
 _LOGGER = logging.getLogger(__name__)
@@ -63,6 +65,8 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.sky = Sky(self.latitude, self.longitude, self.elevation)
         self.skin = int(entry.options.get(CONF_SKIN, DEFAULT_SKIN))
         self.weather: str | None = entry.options.get(CONF_WEATHER)
+        self.solar: str | None = entry.options.get(CONF_SOLAR)
+        self.panels: Panels | None = None
         self.station: Station | None = None
         self.tide: TideModel | None = None
         self.current_station: CurrentStation | None = None
@@ -71,6 +75,7 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.pools: list[Turn] = []
         self.clouds: list[tuple[float, float]] = []
         self._events_on: Any = None
+        self._learned_on: Any = None
         self._forecast_at = 0.0
         self._catching_up = False
 
@@ -93,6 +98,7 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_update_data(self) -> dict[str, Any]:
         now = dt_util.utcnow().timestamp()
         await self._async_read_clouds(now)
+        await self._async_learn_solar(now)
         return await self.hass.async_add_executor_job(self._calculate, now, self._pressure(), self._cloud_now(now))
 
     # -- the weather, if one was chosen ------------------------------------------------
@@ -138,10 +144,37 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             cover = hour.get("cloud_coverage")
             if when is not None and isinstance(cover, int | float):
                 hours.append((dt_util.as_utc(when).timestamp(), float(cover)))
-        self.clouds = sorted(hours)
+        # What was forecast for the hours gone by still counts for today.
+        ahead = min((when for when, _ in hours), default=now)
+        kept = [(when, cover) for when, cover in self.clouds if now - 36 * 3600 < when < ahead - 1800]
+        self.clouds = kept + sorted(hours)
         # An empty forecast is asked for again at the next update.
         if hours:
             self._forecast_at = now
+
+    async def _async_learn_solar(self, now: float) -> None:
+        """Once a day, how much the panels made in each hour of the last two weeks."""
+        today = self._local(now).date()
+        if not self.solar or self._learned_on == today or "recorder" not in self.hass.config.components:
+            return
+        from homeassistant.components.recorder import get_instance
+        from homeassistant.components.recorder.statistics import statistics_during_period
+
+        end = self._midnight(now)
+        try:
+            found = await get_instance(self.hass).async_add_executor_job(
+                statistics_during_period, self.hass, dt_util.utc_from_timestamp(end - LEARN_DAYS * DAY),
+                dt_util.utc_from_timestamp(end), {self.solar}, "hour", {"energy": "kWh"}, {"change"},
+            )
+        except HomeAssistantError as err:
+            _LOGGER.debug("No solar history: %s", err)
+            return
+        made = [(row["start"], row["change"]) for row in found.get(self.solar, []) if row.get("change") is not None]
+        self.panels = await self.hass.async_add_executor_job(
+            Panels, lambda when: self.sky.altitude("Sun", when), made
+        )
+        if self.panels.share:
+            self._learned_on = today
 
     @callback
     def async_weather_changed(self, event: Event[EventStateChangedData]) -> None:
@@ -229,11 +262,33 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "burn": {skin: sun.burn_minutes(curve, now, skin) if index > 0 else None for skin in sun.BURN_DOSE},
             "night_cloud": self._night_cloud(night),
         }
+        if self.panels is not None and self.panels.share:
+            data["solar"] = self._solar(now, midnight, cloud)
         if self.station is not None:
             data["tide"] = self._tide(now, pressure)
         if self.current_station is not None:
             data["current"] = self._current(now)
         return data
+
+    def _solar(self, now: float, midnight: float, cloud: float | None) -> dict[str, Any]:
+        """What the panels should make, hour by hour, today and the next two days."""
+        ends = [self._midnight(midnight + (n + 0.5) * DAY) for n in range(4)]
+        first = midnight // 3600 * 3600
+        hours = [(first + i * 3600, self.panels.energy(first + i * 3600, self.cloud_at(first + (i + 0.5) * 3600)))
+                 for i in range(round((ends[3] - first) / 3600))]
+        this = now // 3600 * 3600
+
+        def total(start: float, end: float) -> float:
+            return round(sum(energy for when, energy in hours if start <= when < end), 2)
+
+        by_hour = dict(hours)
+        left = total(this + 3600, ends[1]) + by_hour.get(this, 0.0) * (1 - (now - this) / 3600)
+        return {
+            "hours": [(when, round(energy, 3)) for when, energy in hours],
+            "today": total(first, ends[1]), "left": round(left, 2), "tomorrow": total(ends[1], ends[2]),
+            "this_hour": round(by_hour.get(this, 0.0), 2), "next_hour": round(by_hour.get(this + 3600, 0.0), 2),
+            "power": round(self.panels.power(now, cloud)), "days": self.panels.days,
+        }
 
     def _day(self, midnight: float, now: float) -> dict[str, Any]:
         """Today's Sun, and how the day compares with yesterday's."""

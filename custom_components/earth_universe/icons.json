@@ -126,6 +126,27 @@
       },
       "golden_hour": {
         "default": "mdi:weather-sunset"
+      },
+      "uv_level": {
+        "default": "mdi:sun-wireless"
+      },
+      "solar_today": {
+        "default": "mdi:solar-power"
+      },
+      "solar_left": {
+        "default": "mdi:solar-power"
+      },
+      "solar_tomorrow": {
+        "default": "mdi:solar-power"
+      },
+      "solar_this_hour": {
+        "default": "mdi:solar-power"
+      },
+      "solar_next_hour": {
+        "default": "mdi:solar-power"
+      },
+      "solar_power": {
+        "default": "mdi:solar-panel"
       }
     },
     "calendar": {

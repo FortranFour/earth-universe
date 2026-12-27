@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- A solar forecast for the Energy dashboard, worked out on your server. Choose the meter of your panels and it learns from the last two weeks, so there is nothing to fill in about their size or direction, and the shade at each hour is taken in. Sensors for today, what is left of today, tomorrow, this and the next hour, and the power now.
+- A UV level sensor: low, moderate, high, very high or extreme.
+- The cards' data gives the latitude only to a tenth of a degree.
+
 ## 0.4.2
 
 - Wording: "Some clouds tonight" and "26% cloud cover".

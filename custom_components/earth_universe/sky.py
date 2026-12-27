@@ -541,7 +541,9 @@ class Sky:
             star.compute(place)
             if degrees(star.dec) - 90 < self.latitude < degrees(star.dec) + 90:
                 out.append([name, round(degrees(star.ra), 2), round(degrees(star.dec), 2), round(star.mag, 1)])
-        return {"at": when, "sidereal": round(degrees(place.sidereal_time()), 3), "latitude": self.latitude, "list": out}
+        return {"at": when, "sidereal": round(degrees(place.sidereal_time()), 1),
+                # Near enough to draw by, and too coarse to find the house by.
+                "latitude": round(self.latitude, 1), "list": out}
 
     def year(self, start: float) -> list[list[float | None]]:
         """Once a week for a year: the day, sunrise, sunset, and where each twilight begins and ends."""
