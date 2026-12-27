@@ -47,7 +47,7 @@ def picture(browser, folder, dark, choose):
     page.clock.set_fixed_time(json.loads(data)["sky"]["now"])
     page.goto(f"http://127.0.0.1:{server.server_port}/dev/harness.html")
     types = json.dumps([f"earth-universe-{card}-card" for card in CARDS])
-    page.evaluate(f"make({types},{json.dumps(dark)},{WIDTH})")
+    page.evaluate(f"make({types},{json.dumps(dark)},{WIDTH},undefined,undefined,{{summary:{json.dumps(not dark)}}})")
     page.wait_for_timeout(500)
     choose(page)
     page.wait_for_timeout(200)

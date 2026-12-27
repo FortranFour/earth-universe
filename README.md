@@ -4,12 +4,9 @@ Tides, the night sky and sunlight for Home Assistant, **calculated on your own s
 
 ![The five cards in the evening, dark theme, with the week of tides and the month of the Moon open](docs/cards.png)
 
-<details>
-<summary>The same cards by day, light theme</summary>
+By day in a light theme, with the optional summary at the top of each card:
 
-![The five cards in the morning, light theme](docs/cards-light.png)
-
-</details>
+![The five cards in the morning, light theme, each with a summary](docs/cards-light.png)
 
 *Sample data for La Jolla, California. Any location works.*
 
@@ -32,7 +29,10 @@ If you choose a weather entity, clouds are added to the night sky, UV and solar 
 ```yaml
 type: custom:earth-universe-tide-card   # or earth-universe-current-card, -sky-card, -sun-card, -burn-card
 title: Tides                            # leave empty for no title
+summary: true                           # the main points in words, at the top; off unless you ask
 ```
+
+All of this is in the card editor too. The summary is tinted with your theme's primary color.
 
 The sky card also takes `events`, how many coming events to list (6).
 

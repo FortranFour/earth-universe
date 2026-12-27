@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- Every card can start with a summary: the main points in plain words, in a capsule tinted with your theme's color. It is off unless you turn it on, with *Summary at the top* in the card editor or `summary: true`.
+
 ## 0.3.0
 
 - A new card, time to sunburn: a slider over the six Fitzpatrick skin types, and how long each can be in today's sun from any start time.

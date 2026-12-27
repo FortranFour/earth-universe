@@ -66,6 +66,10 @@ const STYLE = `
   button { font: inherit; font-size: 12px; line-height: 16px; min-height: 32px; padding: 6px 12px; border-radius: 16px; border: 1px solid var(--divider-color); background: none; color: var(--primary-text-color); cursor: pointer; flex: none; }
   button[aria-pressed=true] { background: var(--secondary-background-color, #eee); }
   :focus-visible { outline: 2px solid var(--primary-color, #257de0); outline-offset: 2px; }
+  .summary { display: grid; grid-template-columns: 24px 1fr; gap: 12px; align-items: center; margin: 0 0 14px; padding: 10px 12px; border-radius: 14px; background: color-mix(in srgb, var(--primary-color, #03a9f4) 7%, transparent); border: 1px solid color-mix(in srgb, var(--primary-text-color) 9%, transparent); }
+  .summary ha-icon { --mdc-icon-size: 22px; color: var(--primary-color, #03a9f4); }
+  .summary b { display: block; font-size: 14px; font-weight: 500; line-height: 20px; letter-spacing: 0.1px; }
+  .summary span { display: block; font-size: 12px; line-height: 16px; letter-spacing: 0.3px; }
   .big { font-size: 34px; line-height: 40px; font-weight: 500; margin: 0 4px; }
   .skin { margin: 14px 4px 0; }
   .skin input { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 44px; margin: 0; border-radius: 10px; cursor: pointer; border: 1px solid var(--divider-color); box-sizing: border-box; padding: 0; }
@@ -76,7 +80,8 @@ const STYLE = `
 `;
 
 const PLACE = { name: 'place', selector: { config_entry: { integration: 'earth_universe' } } };
-const LABELS = { title: 'Title (leave empty for none)', place: 'Place (home if empty)', events: 'How many coming events' };
+const SUMMARY = { name: 'summary', selector: { boolean: {} } };
+const LABELS = { title: 'Title (leave empty for none)', summary: 'Summary at the top', place: 'Place (home if empty)', events: 'How many coming events' };
 const computeLabel = (s) => LABELS[s.name] || s.name;
 
 class EarthCard extends HTMLElement {
@@ -178,8 +183,16 @@ class EarthCard extends HTMLElement {
     }
     if (!this._width) { this._width = Math.round(this._body.clientWidth); if (!this._width) return; }
     const title = this._config.title ?? this.constructor.heading;
-    this._show((title ? `<h2>${html(title)}</h2>` : '') + this._paint(this._data, this._width, Date.now() / 1000));
+    const now = Date.now() / 1000;
+    this._show((title ? `<h2>${html(title)}</h2>` : '') + (this._config.summary ? this._capsule(...this._summary(this._data, now)) : '') + this._paint(this._data, this._width, now));
   }
+
+  // The same in a few words, for those who ask for it.
+  _capsule(icon, title, ...lines) {
+    return `<div class="summary"><ha-icon icon="${icon}"></ha-icon><div><b>${html(title)}</b>${lines.filter(Boolean).map((l) => `<span>${html(l)}</span>`).join('')}</div></div>`;
+  }
+
+  _date(s) { return this._format({ weekday: 'short', month: 'short', day: 'numeric' })(s); }
 
   _show(markup) {
     const next = document.createElement('template');
@@ -232,7 +245,7 @@ class EarthCard extends HTMLElement {
   }
 
   static getConfigForm() {
-    return { schema: [{ name: 'title', selector: { text: {} } }, PLACE], computeLabel };
+    return { schema: [{ name: 'title', selector: { text: {} } }, SUMMARY, PLACE], computeLabel };
   }
 
   static getStubConfig() { return {}; }
@@ -242,11 +255,24 @@ class EarthCard extends HTMLElement {
   getGridOptions() { return { columns: 12, min_columns: 6, rows: 'auto' }; }
 }
 
+const listed = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 const line = (points) => points.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`).join('');
 
 // ---- Tides ---------------------------------------------------------------------
 class TideCard extends EarthCard {
   static card = 'tide';
+
+  _summary(d, now) {
+    const near = d.turns.find((t) => Math.abs(t[0] - now) < 1200);
+    const ahead = d.turns.filter((t) => t[0] > now && t !== near);
+    const [next, after] = ahead;
+    const say = (t) => `${t[2] ? 'high' : 'low'} at ${this._clock(t[0])}, ${this._length(t[1])}`;
+    const title = near ? `${near[2] ? 'High' : 'Low'} tide about now` : next ? `The tide is ${next[2] ? 'coming in' : 'going out'}` : 'Tides';
+    const pool = d.pools?.[0];
+    return [near ? 'mdi:waves' : next?.[2] ? 'mdi:waves-arrow-up' : 'mdi:wave-arrow-down', title,
+      next && `Next ${say(next)}${after ? `, then ${say(after)}` : ''}.`,
+      pool && pool[0] - now < 3 * DAY && `Very low in daylight on ${this._date(pool[0])} at ${this._clock(pool[0])}.`];
+  }
 
   static heading = 'Tides';
 
@@ -363,6 +389,19 @@ const compass = (deg) => ['north', 'northeast', 'east', 'southeast', 'south', 's
 class CurrentCard extends EarthCard {
   static card = 'current';
 
+  _summary(d, now) {
+    const i = clamp((now - d.start) / d.step, 0, d.speeds.length - 2);
+    const v = d.speeds[Math.floor(i)] + (i % 1) * (d.speeds[Math.floor(i) + 1] - d.speeds[Math.floor(i)]);
+    const slack = Math.abs(v) < 0.1;
+    const ahead = d.moments.filter((m) => m[0] > now);
+    const turn = ahead.find((m) => m[2] === 'slack');
+    const most = ahead.find((m) => m[2] !== 'slack');
+    const say = (m) => `${m[2]} at ${this._clock(m[0])}, ${Math.abs(m[1]).toFixed(1)} kn`;
+    const toward = v > 0 ? d.flood : d.ebb;
+    return [slack ? 'mdi:swap-horizontal' : 'mdi:waves-arrow-right', slack ? 'The water is about still' : `Running ${v > 0 ? 'in' : 'out'}${toward == null ? '' : ` toward the ${compass(toward)}`} at ${Math.abs(v).toFixed(1)} kn`,
+      [!slack && turn && `Turns at ${this._clock(turn[0])}.`, most && `Next strongest ${say(most)}.`].filter(Boolean).join(' ')];
+  }
+
   static heading = 'Tidal current';
 
   static nothing = 'There is no tidal current station near here. You can choose one in the options of Earth & Universe. They cover US waters.';
@@ -456,6 +495,22 @@ const EVENT_ICONS = {
 
 class SkyCard extends EarthCard {
   static card = 'sky';
+
+  _summary(d, now) {
+    const { dark, dawn } = d.night;
+    const c = d.night_cloud;
+    const title = !dark ? 'It does not get fully dark tonight' : c == null ? `Fully dark from ${this._clock(dark)}` : c < 25 ? 'Mostly clear tonight' : c < 60 ? 'Some cloud tonight' : c < 85 ? 'Mostly cloudy tonight' : 'Cloudy tonight';
+    const [from, to] = [dark ?? d.start, dawn ?? d.start + (d.tracks.Moon.length - 1) * d.step];
+    const times = (name, least) => d.tracks[name].flatMap(([alt], i) => { const t = d.start + i * d.step; return alt > least && t >= from && t <= to ? [t] : []; });
+    const seen = PLANETS.filter((name) => d.tracks[name] && times(name, 10).length);
+    const moon = times('Moon', 0);
+    const lit = `${Math.round(d.moon.illumination)}% lit`;
+    const next = d.events[0];
+    return ['mdi:weather-night', title,
+      seen.length ? `${listed(seen)} can be seen after dark.` : 'No bright planets after dark.',
+      !moon.length ? 'No Moon while it is dark.' : moon[0] - from > d.step ? `The Moon rises at ${this._clock(d.moon.rise > from && d.moon.rise < to ? d.moon.rise : moon[0])}, ${lit}.` : `The Moon is up at nightfall, ${lit}.`,
+      next && `Next: ${next.title} on ${this._date(next.time)}.`];
+  }
 
   static heading = 'Night sky';
 
@@ -625,7 +680,7 @@ class SkyCard extends EarthCard {
 
   static getConfigForm() {
     return {
-      schema: [{ name: 'title', selector: { text: {} } }, { name: 'events', default: 6, selector: { number: { min: 0, max: 20, mode: 'box' } } }, PLACE],
+      schema: [{ name: 'title', selector: { text: {} } }, SUMMARY, { name: 'events', default: 6, selector: { number: { min: 0, max: 20, mode: 'box' } } }, PLACE],
       computeLabel,
     };
   }
@@ -656,6 +711,19 @@ const uvBurn = (d, skin, start) => {
 
 class SunCard extends EarthCard {
   static card = 'sun';
+
+  _summary(d, now) {
+    const { sunrise, sunset } = d.day;
+    const strong = d.curve.filter((p) => Math.round(uvAt(p)) >= 3).map((p) => p[0]);
+    const left = strong.length && strong.at(-1) > now;
+    const up = sunrise && sunset ? now > sunrise && now < sunset : d.uv > 0;
+    const uv = d.uv ?? 0;
+    const title = up ? `UV is ${band(uv).toLowerCase()} now` : sunset && now > sunset ? 'The Sun has set' : 'The Sun is not up';
+    return [up ? 'mdi:white-balance-sunny' : 'mdi:weather-sunset', title,
+      left ? `Protect your skin ${strong[0] > now ? `from ${this._clock(strong[0])} ` : ''}until ${this._clock(strong.at(-1))}.` : up ? 'The UV stays low for the rest of the day.' : '',
+      sunset && now < sunset ? `${d.day.golden_end > now ? `Golden light from ${this._clock(d.day.golden_end)}, s` : 'S'}unset at ${this._clock(sunset)}.` : '',
+      !up && d.day.length ? `Daylight today: ${span(d.day.length)}.` : ''];
+  }
 
   static heading = 'Sunlight';
 
@@ -765,10 +833,24 @@ const SKIN = [
   ['V', '#7f4f2e', 'Very rarely burns'], ['VI', '#4a2c1b', 'Almost never burns'],
 ];
 
+const span = (s) => { const m = Math.max(1, Math.round(s / 60)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`; };
+
 class BurnCard extends EarthCard {
   static card = 'sun';
 
   static heading = 'Time to sunburn';
+
+  _summary(d, now) {
+    const skin = this._skin ?? d.skin;
+    const name = `Type ${SKIN[skin - 1][0]}`;
+    const time = uvBurn(d, skin, now);
+    // The start that burns soonest.
+    const best = d.curve.map((p) => [p[0], uvBurn(d, skin, p[0])]).filter((p) => p[1] != null).sort((a, b) => a[1] - b[1])[0];
+    const ahead = best && best[0] > now;
+    return ['mdi:sun-wireless', time == null ? `${name} would not burn if out from now` : `${name} burns in about ${span(time)}`,
+      ahead ? `Quickest today from ${this._clock(best[0])}: about ${span(best[1])}.` : time == null ? 'Too little UV for the rest of the day.' : 'The UV is past its strongest for today.',
+      (ahead ? best[1] : time ?? HOUR) < HOUR ? 'Shade, clothing and sunscreen are a good idea.' : ''];
+  }
 
   static nothing = '';
 
@@ -793,7 +875,6 @@ class BurnCard extends EarthCard {
     if (this._start != null && (this._start < c[0][0] || this._start > c.at(-1)[0])) this._start = null;
     const up = now > t0 && now < lit.at(-1)[0];
     const start = this._start ?? (up ? now : d.day.noon);
-    const span = (s) => { const m = Math.max(1, Math.round(s / 60)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`; };
 
     const [top, base, rowH] = [30, 104, 27];
     const H = base + 24 + rowH * 6;

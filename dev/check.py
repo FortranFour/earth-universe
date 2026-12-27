@@ -39,8 +39,12 @@ with sync_playwright() as p:
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.clock.set_fixed_time(at)
         page.goto(f"http://127.0.0.1:{server.server_port}/dev/harness.html")
-        page.evaluate(f"make({ALL},{dark},{width},'{zone}','{units}')")
+        page.evaluate(f"make({ALL},{dark},{width},'{zone}','{units}',{{summary:true}})")
         page.wait_for_timeout(500)
+        capsules = page.evaluate("[...page.children].map(c=>c.shadowRoot.querySelector('.summary')?.innerText)")
+        check(f"{name}: summaries", capsules, lambda c: all(c) and "NaN" not in str(c) and "undefined" not in str(c) and "–" not in str(c))
+        for text in capsules:
+            print("     ", " | ".join((text or "").split("\n")))
         text = page.evaluate("[...page.children].map(c=>c.shadowRoot.textContent)")
         check(f"{name}: tide unit", text[0], lambda t: (" ft" if units == "mi" else " m") in t)
         check(f"{name}: high tide marked", page.evaluate("page.children[0].shadowRoot.querySelectorAll('circle').length"), lambda n: n >= 5)
@@ -94,6 +98,7 @@ with sync_playwright() as p:
             finger.send("Input.dispatchTouchEvent", {"type": "touchMove" if i else "touchStart", "touchPoints": at})
         finger.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
 
+    check("phone: no summary unless asked for", page.evaluate("page.children[0].shadowRoot.querySelector('.summary')"), None)
     if OUT:
         page.screenshot(path=f"{OUT}/phone.png", full_page=True)
     chip = "page.children[0].shadowRoot.querySelector('.label').textContent"
