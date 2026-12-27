@@ -17,6 +17,7 @@ const STYLE = `
   h2 { font-size: 18px; font-weight: 500; line-height: 24px; margin: 0 4px 10px; }
   h3 { font-size: 14px; font-weight: 500; line-height: 20px; margin: 16px 4px 4px; }
   .facts { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 12px; margin: 0 4px 6px; }
+  .facts.snug { grid-auto-columns: auto; justify-content: space-between; }
   .label, .tip, .note { font-size: 12px; line-height: 16px; color: var(--secondary-text-color); }
   .value { font-size: 17px; line-height: 22px; font-weight: 500; }
   .tip { text-align: center; min-height: 16px; margin-top: 2px; }
@@ -286,6 +287,98 @@ class TideCard extends EarthCard {
   }
 }
 
+// ---- Tidal currents --------------------------------------------------------------
+const FLOW = { flood: '#257de0', ebb: '#f2a600' };
+const compass = (deg) => ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'][Math.round(deg / 45) % 8];
+
+class CurrentCard extends EarthCard {
+  static card = 'current';
+
+  static heading = 'Tidal current';
+
+  static nothing = 'There is no tidal current station near home. You can choose one in the options of Earth & Universe. They cover US waters.';
+
+  _paint(d, W, now) {
+    const speed = (t) => {
+      const x = clamp((t - d.start) / d.step, 0, d.speeds.length - 1);
+      const i = Math.min(d.speeds.length - 2, Math.floor(x));
+      return d.speeds[i] + (x - i) * (d.speeds[i + 1] - d.speeds[i]);
+    };
+    const kn = (v) => `${Math.abs(v).toFixed(1)} kn`;
+    const kind = (v) => (Math.abs(v) < 0.1 ? 'Slack' : v > 0 ? 'Flood' : 'Ebb');
+    const H = 240;
+    const [t0, t1] = [now - 6 * HOUR, now + 30 * HOUR];
+    const [left, right, top, bottom] = [34, W - 8, 54, H - 52];
+    const x = (t) => left + ((t - t0) / (t1 - t0)) * (right - left);
+    const inside = d.speeds.filter((v, i) => { const t = d.start + i * d.step; return t >= t0 && t <= t1; });
+    const most = Math.max(0.2, ...inside.map(Math.abs));
+    const tick = [0.1, 0.2, 0.5, 1, 2, 5].find((s) => most / s <= 2.6) || 10;
+    const high = Math.max(tick, Math.ceil(Math.max(0, ...inside) / tick) * tick);
+    const low = Math.min(-tick, Math.floor(Math.min(0, ...inside) / tick) * tick);
+    const y = (v) => top + ((high - v) / (high - low)) * (bottom - top);
+    let s = '';
+    for (let v = low; v <= high + 1e-6; v += tick) {
+      const zero = Math.abs(v) < 1e-6;
+      s += `<line class="${zero ? 'axis' : 'grid'}" x1="${left}" x2="${right}" y1="${y(v)}" y2="${y(v)}"/><text x="${left - 6}" y="${y(v) + 4}" text-anchor="end">${zero ? '0' : Math.abs(v).toFixed(tick < 1 ? 1 : 0)}</text>`;
+    }
+    // One area for each run of flood or ebb, from slack to slack.
+    const slacks = d.moments.filter((m) => m[2] === 'slack' && m[0] > t0 && m[0] < t1).map((m) => m[0]);
+    const edges = [t0, ...slacks, t1];
+    for (let i = 0; i < edges.length - 1; i += 1) {
+      const [a, b] = [edges[i], edges[i + 1]];
+      const color = FLOW[speed((a + b) / 2) >= 0 ? 'flood' : 'ebb'];
+      const p = [[x(a), y(i ? 0 : speed(a))]];
+      for (let t = a + 600; t < b; t += 600) p.push([x(t), y(speed(t))]);
+      p.push([x(b), y(i === edges.length - 2 ? speed(b) : 0)]);
+      s += `<path d="M${x(a)} ${y(0)}${line(p).replace('M', 'L')}L${x(b)} ${y(0)}Z" fill="${color}" opacity="0.24"/><path d="${line(p)}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round"/>`;
+    }
+    const days = [t0];
+    for (let t = Math.ceil(t0 / 900) * 900; t < t1; t += 900) {
+      const hour = this._hourOf(t);
+      if (hour % 6) continue;
+      if (hour === 0) { days.push(t); s += `<line x1="${x(t)}" x2="${x(t)}" y1="${top}" y2="${bottom}" class="axis dash"/>`; }
+      s += `<text x="${clamp(x(t), 16, W - 24)}" y="${H - 25}" text-anchor="middle">${hour === 0 ? 'Midnight' : hour === 12 ? 'Noon' : html(this._hourName(t))}</text>`;
+    }
+    days.push(t1);
+    for (let i = 0; i < days.length - 1; i += 1) {
+      if (x(days[i + 1]) - x(days[i]) > 64) s += `<text class="strong" x="${(x(days[i]) + x(days[i + 1])) / 2}" y="${H - 7}" text-anchor="middle">${html(this._day((days[i] + days[i + 1]) / 2, now))}</text>`;
+    }
+    const nx = x(now);
+    s += `<line class="now" x1="${nx}" x2="${nx}" y1="22" y2="${bottom}"/>`;
+    for (const [t, v, k] of d.moments) {
+      if (t < t0 || t > t1 || k === 'slack') continue;
+      const text = this._clock(t);
+      const half = text.length * 3.1;
+      let cx = clamp(x(t), left + half, W - half - 2);
+      if (Math.abs(cx - nx) < half + 5) {
+        cx = nx + (t < now ? -1 : 1) * (half + 5);
+        if (cx - half < left) continue;
+      }
+      const cy = y(v);
+      s += `<circle cx="${x(t)}" cy="${cy}" r="3.5" fill="${FLOW[k]}"/><text class="halo ${t < now ? '' : 'strong'}" x="${cx}" y="${cy + (v > 0 ? -19 : 15)}" text-anchor="middle">${html(text)}</text><text class="halo" x="${cx}" y="${cy + (v > 0 ? -7 : 27)}" text-anchor="middle">${kn(v)}</text>`;
+    }
+    s += `<circle cx="${nx}" cy="${y(speed(now))}" r="5.5" fill="#f47230"/>${this._nowBox(nx, 3, now, W)}`;
+    let tip = 'Touch the curve for any time.';
+    if (this._at) {
+      const px = clamp(this._at.x, left, right);
+      const t = t0 + ((px - left) / (right - left)) * (t1 - t0);
+      s += `<line class="cursor" x1="${px}" x2="${px}" y1="${top}" y2="${bottom}"/><circle cx="${px}" cy="${y(speed(t))}" r="4" fill="var(--primary-text-color)"/>`;
+      tip = `${this._format({ weekday: 'long' })(t)} ${this._clock(t)}: ${kind(speed(t)).toLowerCase()}, ${kn(speed(t))}`;
+    }
+    const v = speed(now);
+    const toward = v > 0 ? d.flood : d.ebb;
+    const next = d.moments.find((m) => m[0] > now && m[2] === 'slack');
+    const minutes = next ? Math.round((next[0] - now) / 60) : 0;
+    const metric = this._hass?.config?.unit_system?.length === 'km';
+    const away = metric ? `${d.distance.toFixed(0)} km` : `${(d.distance * 0.621371).toFixed(0)} miles`;
+    return `<div class="facts"><div><div class="label">Now${Math.abs(v) >= 0.1 && toward != null ? `, toward the ${compass(toward)}` : ''}</div><div class="value">${kind(v)}, ${kn(v)}</div></div>
+      ${next ? `<div><div class="label">Slack water in ${Math.floor(minutes / 60)}h ${minutes % 60}m</div><div class="value">${html(this._clock(next[0]))}</div></div>` : ''}</div>
+      <svg data-drag="current" viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Tidal current">${s}</svg>
+      <div class="legend"><span><i style="background:${FLOW.flood}"></i>Flood, coming in</span><span><i style="background:${FLOW.ebb}"></i>Ebb, going out</span></div><div class="tip">${html(tip)}</div>
+      <div class="note">Predicted at ${html(d.station)}, ${away} from home. The next channel may differ. Not for navigation.</div>`;
+  }
+}
+
 // ---- The sky ---------------------------------------------------------------------
 const EVENT_ICONS = {
   meteors: 'mdi:star-shooting', conjunction: 'mdi:circle-multiple-outline', full_moon: 'mdi:moon-full',
@@ -544,7 +637,7 @@ class SunCard extends EarthCard {
     }
     const burn = d.burn?.[d.skin];
     const uv = d.uv ?? 0;
-    return `<div class="facts"><div><div class="label">UV now${d.cloud != null ? ' (clouds)' : ''}</div><div class="value">${uv.toFixed(1)} ${band(uv).toLowerCase()}</div></div>
+    return `<div class="facts snug"><div><div class="label">UV now${d.cloud != null ? ' (clouds)' : ''}</div><div class="value">${uv.toFixed(1)} ${band(uv).toLowerCase()}</div></div>
       <div><div class="label">Clear-sky peak</div><div class="value">${d.uv_peak.toFixed(1)} ${band(d.uv_peak).toLowerCase()}</div></div>
       <div><div class="label">Sunburn in about</div><div class="value">${burn ? (burn > 240 ? 'over 4 h' : `${burn} min`) : '–'}</div></div></div>
       <svg data-drag="uv" viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="UV index through the day">${s}</svg>
@@ -559,6 +652,7 @@ class SunCard extends EarthCard {
 
 for (const [type, element, name, description] of [
   ['earth-universe-tide-card', TideCard, 'Earth & Universe: Tides', 'The tide curve for the station nearest home'],
+  ['earth-universe-current-card', CurrentCard, 'Earth & Universe: Tidal current', 'Flood, ebb and slack water at the nearest station'],
   ['earth-universe-sky-card', SkyCard, 'Earth & Universe: Night sky', 'Tonight’s Moon and planets, and what is coming up'],
   ['earth-universe-sun-card', SunCard, 'Earth & Universe: Sunlight', 'UV through the day and daylight through the year'],
 ]) {

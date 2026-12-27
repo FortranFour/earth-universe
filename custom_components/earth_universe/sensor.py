@@ -13,7 +13,7 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import DEGREE, PERCENTAGE, UnitOfIrradiance, UnitOfLength, UnitOfTime
+from homeassistant.const import DEGREE, PERCENTAGE, UnitOfIrradiance, UnitOfLength, UnitOfSpeed, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.typing import StateType
@@ -96,6 +96,59 @@ PRESSURE = EarthSensorDescription(
     device_class=SensorDeviceClass.DISTANCE, native_unit_of_measurement=UnitOfLength.METERS,
     suggested_display_precision=2, entity_registry_enabled_default=False,
     value=lambda c: c.data["tide"]["pressure_lift"],
+)
+
+
+def _moment(name: str) -> dict[str, Callable[[EarthCoordinator], Any]]:
+    def value(c: EarthCoordinator) -> datetime | None:
+        moment = c.data["current"][f"next_{name}"]
+        return _time(moment.time) if moment else None
+
+    def speed(c: EarthCoordinator) -> float | None:
+        moment = c.data["current"][f"next_{name}"]
+        return round(abs(moment.speed), 2) if moment else None
+
+    return {"value": value, "speed": speed}
+
+
+def _knots(key: str, value: Callable[[EarthCoordinator], Any], **more: Any) -> EarthSensorDescription:
+    return EarthSensorDescription(
+        key=key, translation_key=key, device="currents", device_class=SensorDeviceClass.SPEED,
+        native_unit_of_measurement=UnitOfSpeed.KNOTS, suggested_unit_of_measurement=UnitOfSpeed.KNOTS,
+        suggested_display_precision=1, value=value, **more,
+    )
+
+
+CURRENTS = (
+    _knots(
+        "current_speed", lambda c: abs(c.data["current"]["speed"]), state_class=SensorStateClass.MEASUREMENT,
+        more=lambda c: {
+            "station": c.current_station.name, "place": c.current_station.place,
+            "distance_km": round(c.current_station.distance, 1), "source": c.current_station.source,
+        },
+    ),
+    EarthSensorDescription(
+        key="current_state", translation_key="current_state", device="currents", device_class=SensorDeviceClass.ENUM,
+        options=["flood", "slack", "ebb"], value=lambda c: c.data["current"]["kind"],
+    ),
+    EarthSensorDescription(
+        key="current_direction", translation_key="current_direction", device="currents",
+        native_unit_of_measurement=DEGREE, value=lambda c: c.data["current"]["direction"],
+    ),
+    EarthSensorDescription(
+        key="next_slack", translation_key="next_slack", device="currents",
+        device_class=SensorDeviceClass.TIMESTAMP, value=_moment("slack")["value"],
+    ),
+    EarthSensorDescription(
+        key="next_flood", translation_key="next_flood", device="currents",
+        device_class=SensorDeviceClass.TIMESTAMP, value=_moment("flood")["value"],
+    ),
+    _knots("next_flood_speed", _moment("flood")["speed"]),
+    EarthSensorDescription(
+        key="next_ebb", translation_key="next_ebb", device="currents",
+        device_class=SensorDeviceClass.TIMESTAMP, value=_moment("ebb")["value"],
+    ),
+    _knots("next_ebb_speed", _moment("ebb")["speed"]),
 )
 
 
@@ -220,6 +273,8 @@ async def async_setup_entry(
     wanted = [*SKY, *SUN]
     if coordinator.station is not None:
         wanted += TIDES
+    if coordinator.current_station is not None:
+        wanted += CURRENTS
     if coordinator.weather:
         wanted += [NIGHT_CLOUD, *CLOUDY_SUN]
         if coordinator.station is not None:

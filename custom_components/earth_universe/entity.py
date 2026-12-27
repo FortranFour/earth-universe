@@ -8,7 +8,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import DOMAIN
 from .coordinator import EarthCoordinator
 
-DEVICES = {"tides": "Tides", "sky": "Sky", "sun": "Sunlight"}
+DEVICES = {"tides": "Tides", "currents": "Tidal current", "sky": "Sky", "sun": "Sunlight"}
 
 
 class EarthEntity(CoordinatorEntity[EarthCoordinator]):
@@ -20,7 +20,7 @@ class EarthEntity(CoordinatorEntity[EarthCoordinator]):
         super().__init__(coordinator)
         entry_id = coordinator.config_entry.entry_id
         self._attr_unique_id = f"{entry_id}_{key}"
-        station = coordinator.station if device == "tides" else None
+        station = {"tides": coordinator.station, "currents": coordinator.current_station}.get(device)
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, f"{entry_id}_{device}")},
             name=DEVICES[device],

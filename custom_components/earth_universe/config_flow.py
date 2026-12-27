@@ -21,14 +21,17 @@ from homeassistant.util.unit_conversion import DistanceConverter
 
 from .const import (
     AUTOMATIC,
+    CONF_CURRENT,
     CONF_SKIN,
     CONF_STATION,
     CONF_WEATHER,
+    CURRENT_REACH_KM,
     DEFAULT_SKIN,
     DOMAIN,
-    NO_TIDES,
+    NONE,
     TIDE_REACH_KM,
 )
+from .currents import FILE as CURRENTS
 from .tides import nearby
 
 
@@ -41,33 +44,38 @@ def _likely_weather(hass: HomeAssistant) -> str | None:
 
 
 async def _schema(hass: HomeAssistant, options: dict[str, Any], first: bool) -> vol.Schema:
-    stations = await hass.async_add_executor_job(nearby, hass.config.latitude, hass.config.longitude)
     unit = hass.config.units.length_unit
     long_unit = "km" if unit in ("km", "m") else "mi"
 
     def away(km: float) -> str:
         return f"{DistanceConverter.convert(km, 'km', long_unit):,.0f} {long_unit}"
 
-    choices = [
-        SelectOptionDict(
-            value=AUTOMATIC,
-            label=f"Automatic: {stations[0]['name']} ({away(stations[0]['km'])})"
-            if stations[0]["km"] <= TIDE_REACH_KM
-            else f"Automatic: no tides, the sea is {away(stations[0]['km'])} away",
-        ),
-        SelectOptionDict(value=NO_TIDES, label="No tides"),
-    ]
-    choices += [
-        SelectOptionDict(value=s["id"], label=f"{s['name']}, {s['place']} ({away(s['km'])})") for s in stations
-    ]
-    chosen = options.get(CONF_STATION, AUTOMATIC)
-    if chosen not in {choice["value"] for choice in choices}:
-        choices.append(SelectOptionDict(value=chosen, label=chosen))
+    async def pick(option: str, reach: float, *file: str) -> SelectSelector:
+        """The closest stations to choose from, with what automatic would take."""
+        stations = await hass.async_add_executor_job(
+            nearby, hass.config.latitude, hass.config.longitude, 25, *file
+        )
+        first = stations[0]
+        automatic = f"Automatic: {first['name']} ({away(first['km'])})"
+        if first["km"] > reach:
+            automatic = f"Automatic: none, as the closest station is {away(first['km'])} away"
+        choices = [SelectOptionDict(value=AUTOMATIC, label=automatic), SelectOptionDict(value=NONE, label="None")]
+        choices += [
+            SelectOptionDict(value=s["id"], label=f"{s['name']}, {s['place']} ({away(s['km'])})") for s in stations
+        ]
+        chosen = options.get(option, AUTOMATIC)
+        if chosen not in {choice["value"] for choice in choices}:
+            choices.append(SelectOptionDict(value=chosen, label=chosen))
+        return SelectSelector(SelectSelectorConfig(options=choices, mode=SelectSelectorMode.DROPDOWN))
+
     weather = options.get(CONF_WEATHER) or (_likely_weather(hass) if first else None)
     return vol.Schema(
         {
-            vol.Required(CONF_STATION, default=chosen): SelectSelector(
-                SelectSelectorConfig(options=choices, mode=SelectSelectorMode.DROPDOWN)
+            vol.Required(CONF_STATION, default=options.get(CONF_STATION, AUTOMATIC)): await pick(
+                CONF_STATION, TIDE_REACH_KM
+            ),
+            vol.Required(CONF_CURRENT, default=options.get(CONF_CURRENT, AUTOMATIC)): await pick(
+                CONF_CURRENT, CURRENT_REACH_KM, CURRENTS
             ),
             vol.Optional(CONF_WEATHER, description={"suggested_value": weather}): EntitySelector(
                 EntitySelectorConfig(domain="weather")

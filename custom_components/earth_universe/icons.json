@@ -87,6 +87,30 @@
       },
       "saturn": {
         "default": "mdi:orbit"
+      },
+      "current_speed": {
+        "default": "mdi:speedometer"
+      },
+      "current_state": {
+        "default": "mdi:swap-horizontal"
+      },
+      "current_direction": {
+        "default": "mdi:compass-outline"
+      },
+      "next_slack": {
+        "default": "mdi:pause-circle-outline"
+      },
+      "next_flood": {
+        "default": "mdi:arrow-collapse-right"
+      },
+      "next_flood_speed": {
+        "default": "mdi:speedometer"
+      },
+      "next_ebb": {
+        "default": "mdi:arrow-collapse-left"
+      },
+      "next_ebb_speed": {
+        "default": "mdi:speedometer"
       }
     },
     "calendar": {

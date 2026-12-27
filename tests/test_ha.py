@@ -47,7 +47,7 @@ def weather(hass):
 async def test_setup_needs_no_answers(home):
     result = await home.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
     defaults = result["data_schema"]({})
-    assert defaults == {"station": "automatic", "skin": "2"}
+    assert defaults == {"station": "automatic", "current": "automatic", "skin": "2"}
     result = await home.config_entries.flow.async_configure(result["flow_id"], defaults)
     await home.async_block_till_done()
     assert result["type"] == "create_entry"
@@ -62,6 +62,16 @@ async def test_tides(home):
     assert abs(dt_util.parse_datetime(high.state) - dt_util.parse_datetime("2026-12-27T18:52:00+00:00")) <= timedelta(minutes=2)
     assert abs(float(home.states.get("sensor.tides_next_high_height").state) - 5.885) < 0.05
     assert home.states.get("sensor.tides_state").state == "rising"
+
+
+async def test_currents(home):
+    entry = await start(home)
+    assert home.states.get("sensor.tidal_current_speed").attributes["station"] == "Harbor Island (East End)"
+    assert home.states.get("sensor.tidal_current_state").state in ("flood", "slack", "ebb")
+    assert dt_util.parse_datetime(home.states.get("sensor.tidal_current_next_slack").state) > dt_util.utcnow()
+    home.config_entries.async_update_entry(entry, options={"current": "none"})
+    await home.async_block_till_done()
+    assert entry.runtime_data.current_station is None
 
 
 async def test_inland_has_no_tides(home):
@@ -92,7 +102,7 @@ async def test_cards_and_calendar(home, hass_ws_client):
     await start(home, weather="weather.home")
     client = await hass_ws_client(home)
     out = {}
-    for i, card in enumerate(("tide", "sky", "sun"), 1):
+    for i, card in enumerate(("tide", "sky", "sun", "current"), 1):
         await client.send_json({"id": i, "type": "earth_universe/card", "card": card})
         answer = await client.receive_json()
         assert answer["success"], answer
@@ -118,7 +128,7 @@ async def test_anywhere(home, lat, lon, station):
     if station:
         assert entry.runtime_data.station.distance < 100
     c = entry.runtime_data
-    c.sky_card(), c.sun_card(), c.tide_card()
+    c.sky_card(), c.sun_card(), c.tide_card(), c.current_card()
 
 
 async def test_unload(home):

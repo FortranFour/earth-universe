@@ -6,11 +6,13 @@
         "description": "Everything is worked out from your home location, on this server. You can leave the choices as they are.",
         "data": {
           "station": "Tides",
+          "current": "Tidal current (US waters)",
           "weather": "Local weather (optional)",
           "skin": "Skin type, for time to sunburn"
         },
         "data_description": {
           "station": "The closest tide station to home, unless you choose another.",
+          "current": "The closest station within 25 km (15 miles). Currents differ from one channel to the next, so choose the one you care about.",
           "weather": "Adds clouds to the night sky, UV and solar power, and air pressure to the tides. Without it everything still works, for a clear sky.",
           "skin": "An estimate for unprotected skin. It is not medical advice."
         }
@@ -26,11 +28,13 @@
         "title": "Earth & Universe",
         "data": {
           "station": "Tides",
+          "current": "Tidal current (US waters)",
           "weather": "Local weather (optional)",
           "skin": "Skin type, for time to sunburn"
         },
         "data_description": {
           "station": "The closest tide station to home, unless you choose another.",
+          "current": "The closest station within 25 km (15 miles). Currents differ from one channel to the next, so choose the one you care about.",
           "weather": "Adds clouds to the night sky, UV and solar power, and air pressure to the tides. Without it everything still works, for a clear sky.",
           "skin": "An estimate for unprotected skin. It is not medical advice."
         }
@@ -147,6 +151,35 @@
       },
       "power": {
         "name": "Solar power with clouds"
+      },
+      "current_speed": {
+        "name": "Speed"
+      },
+      "current_state": {
+        "name": "State",
+        "state": {
+          "flood": "Flood (coming in)",
+          "slack": "Slack",
+          "ebb": "Ebb (going out)"
+        }
+      },
+      "current_direction": {
+        "name": "Direction"
+      },
+      "next_slack": {
+        "name": "Next slack"
+      },
+      "next_flood": {
+        "name": "Next strongest flood"
+      },
+      "next_flood_speed": {
+        "name": "Next flood speed"
+      },
+      "next_ebb": {
+        "name": "Next strongest ebb"
+      },
+      "next_ebb_speed": {
+        "name": "Next ebb speed"
       }
     },
     "calendar": {

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime, timedelta
 import logging
 from typing import Any
@@ -15,7 +16,19 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import PressureConverter
 
 from . import sun
-from .const import AUTOMATIC, CONF_SKIN, CONF_STATION, CONF_WEATHER, DEFAULT_SKIN, DOMAIN, NO_TIDES, TIDE_REACH_KM
+from .const import (
+    AUTOMATIC,
+    CONF_CURRENT,
+    CONF_SKIN,
+    CONF_STATION,
+    CONF_WEATHER,
+    CURRENT_REACH_KM,
+    DEFAULT_SKIN,
+    DOMAIN,
+    NONE,
+    TIDE_REACH_KM,
+)
+from .currents import EBB, FLOOD, SLACK, CurrentModel, CurrentStation, load_current
 from .sky import FAINT_PLANETS, PLANETS, Event, Sky
 from .tides import Station, TideModel, load_station
 
@@ -43,24 +56,26 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.weather: str | None = entry.options.get(CONF_WEATHER)
         self.station: Station | None = None
         self.tide: TideModel | None = None
+        self.current_station: CurrentStation | None = None
+        self.current: CurrentModel | None = None
         self.events: list[Event] = []
         self.clouds: list[tuple[float, float]] = []
         self._events_on: Any = None
         self._forecast_at = 0.0
 
     async def _async_setup(self) -> None:
-        choice = self.config_entry.options.get(CONF_STATION, AUTOMATIC)
-        if choice == NO_TIDES:
-            return
-        self.station = await self.hass.async_add_executor_job(
-            load_station,
-            self.latitude,
-            self.longitude,
-            None if choice == AUTOMATIC else choice,
-            TIDE_REACH_KM if choice == AUTOMATIC else None,
+        self.station = await self._async_station(CONF_STATION, load_station, TIDE_REACH_KM)
+        self.current_station = await self._async_station(CONF_CURRENT, load_current, CURRENT_REACH_KM)
+
+    async def _async_station(self, option: str, load: Callable[..., Any], reach: float) -> Any:
+        """The station chosen, or the closest one if it is close enough."""
+        choice = self.config_entry.options.get(option, AUTOMATIC)
+        if choice == NONE:
+            return None
+        automatic = choice == AUTOMATIC
+        return await self.hass.async_add_executor_job(
+            load, self.latitude, self.longitude, None if automatic else choice, reach if automatic else None
         )
-        if self.station is None:
-            _LOGGER.info("No tide station within %s km of home, so tides are left out", TIDE_REACH_KM)
 
     async def _async_update_data(self) -> dict[str, Any]:
         now = dt_util.utcnow().timestamp()
@@ -160,6 +175,8 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
         if self.station is not None:
             data["tide"] = self._tide(now, pressure)
+        if self.current_station is not None:
+            data["current"] = self._current(now)
         return data
 
     def _night_cloud(self, night: dict[str, float | None]) -> int | None:
@@ -191,6 +208,20 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "next_high": next((turn for turn in ahead if turn.high), None),
             "next_low": next((turn for turn in ahead if not turn.high), None),
             "pressure_lift": None if lift is None else round(lift, 3),
+        }
+
+    def _current(self, now: float) -> dict[str, Any]:
+        if self.current is None or not self.current.start + 1.5 * DAY < now < self.current.end - 2.5 * DAY:
+            self.current = CurrentModel(self.current_station, now - 2 * DAY, now + 4 * DAY)
+        speed = self.current.speed(now)
+        kind = SLACK if abs(speed) < 0.1 else FLOOD if speed > 0 else EBB
+        station = self.current_station
+        ahead = [moment for moment in self.current.moments if moment.time > now]
+        return {
+            "speed": round(speed, 2),
+            "kind": kind,
+            "direction": {FLOOD: station.flood, EBB: station.ebb}.get(kind),
+            **{f"next_{name}": next((m for m in ahead if m.kind == name), None) for name in (SLACK, FLOOD, EBB)},
         }
 
     def uv_curve(self, midnight: float) -> list[list[float]]:
@@ -233,6 +264,27 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "turns": [[round(t.time), round(t.height, 3), t.high] for t in self.tide.turns
                       if start <= t.time <= start + 384 * 900],
             "pressure_lift": (self.data or {}).get("tide", {}).get("pressure_lift"),
+        }
+
+    def current_card(self) -> dict[str, Any] | None:
+        """The current from yesterday to three days ahead, every 10 minutes."""
+        if self.current_station is None or self.current is None:
+            return None
+        now = dt_util.utcnow().timestamp()
+        start = (now - DAY) // 600 * 600
+        station = self.current_station
+        return {
+            "station": station.name,
+            "place": station.place,
+            "distance": round(station.distance, 1),
+            "flood": station.flood,
+            "ebb": station.ebb,
+            "credit": station.credit,
+            "start": start,
+            "step": 600,
+            "speeds": [round(self.current.speed(start + i * 600), 3) for i in range(577)],
+            "moments": [[round(m.time), round(m.speed, 2), m.kind] for m in self.current.moments
+                        if start <= m.time <= start + 576 * 600],
         }
 
     def sky_card(self) -> dict[str, Any]:

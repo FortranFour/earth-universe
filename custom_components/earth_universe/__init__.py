@@ -25,6 +25,7 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 STATIC = f"/{DOMAIN}_static"
 CARDS: dict[str, Callable[[EarthCoordinator], Any]] = {
     "tide": EarthCoordinator.tide_card,
+    "current": EarthCoordinator.current_card,
     "sky": EarthCoordinator.sky_card,
     "sun": EarthCoordinator.sun_card,
 }

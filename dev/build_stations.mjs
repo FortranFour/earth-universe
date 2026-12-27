@@ -67,4 +67,34 @@ for (const s of tide) {
 fs.writeFileSync(path.join(out, 'waves.json'), JSON.stringify(waves));
 const lines = [JSON.stringify({ credits }), ...rows.map((r) => JSON.stringify(r))].join('\n');
 fs.writeFileSync(path.join(out, 'stations.jsonl.gz'), zlib.gzipSync(lines, { level: 9 }));
+
+// Tidal currents: speeds in knots along the flood direction, ebb negative.
+const flows = stations.filter((s) => s.kind === 'current');
+const flowById = new Map(flows.map((s) => [s.id, s]));
+const flowRows = []; const flowCredits = []; const flowCredit = pick(flowCredits);
+for (const s of flows) {
+  const o = s.current?.offsets;
+  const ref = o ? flowById.get(o.reference) : s;
+  if (!ref?.harmonic_constituents?.length) continue;
+  const place = [s.locality, s.region, s.country].filter((v, i, a) => v && a.indexOf(v) === i).join(', ');
+  const row = { i: s.id, n: s.name, p: place, y: +s.latitude.toFixed(4), x: +s.longitude.toFixed(4),
+    c: flowCredit([s.source.name, s.license.type, s.license.commercial_use, s.attribution]),
+    f: s.current.flood_direction == null ? null : Math.round(s.current.flood_direction),
+    e: s.current.ebb_direction == null ? null : Math.round(s.current.ebb_direction) };
+  if (o) {
+    row.r = o.reference;
+    row.o = [o.slack_before_flood, o.flood_time, o.slack_before_ebb, o.ebb_time, +o.flood_speed_ratio.toFixed(3), +o.ebb_speed_ratio.toFixed(3)];
+  } else {
+    row.z = +(s.current.mean_flow ?? 0).toFixed(3);
+    row.h = s.harmonic_constituents.flatMap((h) => {
+      const w = h.amplitude < 0.0005 ? -1 : wave(h.name);
+      return w < 0 ? [] : [w, Math.round(h.amplitude * 1e4), Math.round((((h.phase % 360) + 360) % 360) * 10)];
+    });
+  }
+  flowRows.push(row);
+}
+fs.writeFileSync(path.join(out, 'waves.json'), JSON.stringify(waves));
+fs.writeFileSync(path.join(out, 'currents.jsonl.gz'),
+  zlib.gzipSync([JSON.stringify({ credits: flowCredits }), ...flowRows.map((r) => JSON.stringify(r))].join('\n'), { level: 9 }));
+console.log(flowRows.length, 'current stations');
 console.log(rows.length, 'stations', waves.length, 'waves; not modelled:', unknown);

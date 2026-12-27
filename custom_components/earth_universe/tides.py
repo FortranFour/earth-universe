@@ -8,19 +8,33 @@ database. Nothing here talks to the network or to Home Assistant.
 from __future__ import annotations
 
 from bisect import bisect_right
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 import gzip
 import json
-from math import asin, atan2, cos, floor, hypot, radians, sin, sqrt
+from math import acos, asin, atan, atan2, cos, floor, hypot, radians, sin, sqrt, tan
 from pathlib import Path
 from typing import Any
 
 DATA = Path(__file__).parent / "data"
 HOUR = 3600.0
 SCAN = 600.0
-# Two small waves for which NOAA uses another correction than the IHO list.
-NOAA_PARTS = {"M1": [["O1", 1]], "L2": [["M2", 1]]}
+# Where NOAA's constants expect something else than the IHO list: the corrections of the
+# wave (none: as listed) and quarter turns to add. Found by fitting NOAA's own hourly
+# predictions for 2027 at Anchorage, which uses 120 waves.
+NOAA_RULES: dict[str, tuple[list[list[Any]] | None, int]] = {
+    "M3": (None, 2),
+    "ML4": (None, 2),
+    "3KM5": (None, 2),
+    "MP1": (None, -1),
+    "MSK5": (None, -1),
+    "3MS2": ([["M2", 2], ["L2", 1]], 2),
+    "4MS6": ([["M2", 3], ["L2", 1]], 2),
+    "2Mnu6": ([["M2", 2], ["L2", 1]], 2),
+    "3MNS6": ([["M2", 3], ["L2", 1]], 2),
+    "3Mnu8": ([["M2", 3], ["L2", 1]], 2),
+}
 
 
 @dataclass(slots=True)
@@ -54,15 +68,18 @@ def distance_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 12742.0 * asin(min(1.0, sqrt(h)))
 
 
-def _rows() -> tuple[list[list[Any]], list[dict[str, Any]]]:
-    with gzip.open(DATA / "stations.jsonl.gz", "rt", encoding="utf-8") as lines:
+def read_stations(file: str = "stations.jsonl.gz") -> tuple[list[list[Any]], list[dict[str, Any]]]:
+    """Who the data comes from, and the stations as they were packed."""
+    with gzip.open(DATA / file, "rt", encoding="utf-8") as lines:
         credits = json.loads(next(lines))["credits"]
         return credits, [json.loads(line) for line in lines]
 
 
-def nearby(latitude: float, longitude: float, limit: int = 25) -> list[dict[str, Any]]:
+def nearby(
+    latitude: float, longitude: float, limit: int = 25, file: str = "stations.jsonl.gz"
+) -> list[dict[str, Any]]:
     """The closest stations, nearest first."""
-    _, rows = _rows()
+    _, rows = read_stations(file)
     found = [
         {"id": r["i"], "name": r["n"], "place": r["p"], "km": distance_km(latitude, longitude, r["y"], r["x"])}
         for r in rows
@@ -75,7 +92,7 @@ def load_station(
     latitude: float, longitude: float, station_id: str | None = None, within: float | None = None
 ) -> Station | None:
     """The station asked for, or the closest one; none if that is too far away."""
-    credits, rows = _rows()
+    credits, rows = read_stations()
     by_id = {r["i"]: r for r in rows}
     if station_id:
         row = by_id.get(station_id)
@@ -160,6 +177,26 @@ def _nodal(when: float) -> dict[str, tuple[float, float]]:
     }
 
 
+def _noaa_m1(year: int) -> tuple[float, float]:
+    """NOAA's M1, after Schureman: its lunar perigee stays where it was on 1 January, and
+    the rest of the correction where it is in mid-year."""
+    _, _, _, perigee, minus_n, _, _ = _arguments(datetime(year, 7, 2, tzinfo=UTC).timestamp())
+    n = radians((-minus_n + 180) % 360 - 180)
+    tilt, orbit = radians(23.452), radians(5.145)
+    angle = acos(cos(orbit) * cos(tilt) - sin(orbit) * sin(tilt) * cos(n))
+    one = atan(cos((tilt - orbit) / 2) / cos((tilt + orbit) / 2) * tan(n / 2))
+    two = atan(sin((tilt - orbit) / 2) / sin((tilt + orbit) / 2) * tan(n / 2))
+    xi = n - one - two
+    nu = one - two
+    p = radians(perigee) - xi
+    half = cos(angle / 2) ** 2
+    size = sin(angle) * half / 0.3800
+    size *= sqrt(0.25 + 1.5 * cos(angle) * cos(2 * p) / half + 2.25 * cos(angle) ** 2 / half**2)
+    q = atan2((5 * cos(angle) - 1) * sin(p), (7 * cos(angle) + 1) * cos(p))
+    start = _arguments(datetime(year, 1, 1, tzinfo=UTC).timestamp())[3]
+    return size, (xi - nu + q) * 57.29577951308232 - start
+
+
 @dataclass(slots=True)
 class Turn:
     """A high or a low."""
@@ -169,6 +206,83 @@ class Turn:
     high: bool
 
 
+class Waves:
+    """The sum of a station's waves around one moment, for a span of a few days."""
+
+    def __init__(self, source: str, waves: list[tuple[int, float, float]], mean: float, origin: float) -> None:
+        self.mean = mean
+        self.origin = origin
+        table = json.loads((DATA / "waves.json").read_text(encoding="utf-8"))
+        # The slow corrections barely move in a few days, so the middle will do. NOAA
+        # holds them at their mid-year value, and its constants expect the same here.
+        arguments = _arguments(origin)
+        noaa = source.startswith("US National Oceanic")
+        middle = datetime.fromtimestamp(origin, UTC).year
+        nodal = _nodal(datetime(middle, 7, 2, tzinfo=UTC).timestamp() if noaa else origin)
+        self._waves: list[tuple[float, float, float]] = []
+        for index, amplitude, lag in waves:
+            wave, speed, numbers, parts = table[index]
+            factor = 1.0
+            shift = 0.0
+            if noaa and wave == "M1":
+                factor, shift = _noaa_m1(middle)
+                parts = []
+            elif noaa and wave in NOAA_RULES:
+                other, quarters = NOAA_RULES[wave]
+                parts = parts if other is None else other
+                shift = 90.0 * quarters
+            for name, power in parts:
+                f, u = nodal[name]
+                factor *= f ** abs(power)
+                shift += power * u
+            angle = sum(a * b for a, b in zip(numbers, arguments, strict=True)) + shift - lag
+            self._waves.append((amplitude * factor, radians(speed) / HOUR, radians(angle % 360.0)))
+
+    def value(self, when: float) -> float:
+        """The sum itself."""
+        t = when - self.origin
+        return self.mean + sum(a * cos(w * t + p) for a, w, p in self._waves)
+
+    def slope(self, when: float) -> float:
+        """How fast it changes, per second."""
+        t = when - self.origin
+        return -sum(a * w * sin(w * t + p) for a, w, p in self._waves)
+
+    def turns(self, start: float, end: float, least: float) -> list[Turn]:
+        """Highs and lows, leaving out wiggles smaller than the least."""
+        found: list[Turn] = []
+        before = self.slope(start)
+        at = start
+        while at < end:
+            after = self.slope(at + SCAN)
+            if before == 0 or before * after < 0:
+                when = zero(self.slope, at, at + SCAN)
+                found.append(Turn(when, self.value(when), before > 0))
+            before = after
+            at += SCAN
+        index = 0
+        while index + 1 < len(found):
+            if abs(found[index].height - found[index + 1].height) < least:
+                del found[index : index + 2]
+                index = max(0, index - 1)
+            else:
+                index += 1
+        return [t for i, t in enumerate(found) if i == 0 or t.high != found[i - 1].high]
+
+
+def zero(f: Callable[[float], float], a: float, b: float) -> float:
+    """Where f crosses zero between a and b, to within a second or so."""
+    fa = f(a)
+    for _ in range(12):
+        middle = (a + b) / 2
+        fm = f(middle)
+        if fa * fm <= 0:
+            b = middle
+        else:
+            a, fa = middle, fm
+    return (a + b) / 2
+
+
 class TideModel:
     """Heights and turns at one station, for a span of a few days."""
 
@@ -176,31 +290,10 @@ class TideModel:
         self.station = station
         self.start = start
         self.end = end
-        table = json.loads((DATA / "waves.json").read_text(encoding="utf-8"))
-        # The slow corrections barely move in a few days, so the middle will do. NOAA
-        # holds them at their mid-year value, and its constants expect the same here.
-        self._origin = (start + end) / 2
-        arguments = _arguments(self._origin)
-        noaa = station.source.startswith("US National Oceanic")
-        middle = datetime.fromtimestamp(self._origin, UTC).year
-        nodal = _nodal(datetime(middle, 7, 2, tzinfo=UTC).timestamp() if noaa else self._origin)
-        self._waves: list[tuple[float, float, float]] = []
-        for index, amplitude, lag in station.waves:
-            wave, speed, numbers, parts = table[index]
-            if noaa and wave in NOAA_PARTS:
-                parts = NOAA_PARTS[wave]
-            if noaa and wave == "M3":
-                numbers = [*numbers[:6], 0]
-            factor = 1.0
-            shift = 0.0
-            for name, power in parts:
-                f, u = nodal[name]
-                factor *= f ** abs(power)
-                shift += power * u
-            angle = sum(a * b for a, b in zip(numbers, arguments, strict=True)) + shift - lag
-            self._waves.append((amplitude * factor, radians(speed) / HOUR, radians(angle % 360.0)))
+        self._sum = Waves(station.source, station.waves, station.mean, (start + end) / 2)
         margin = 1.6 * 86400
-        self._reference = self._turns(start - margin, end + margin)
+        # A wiggle of under a centimetre is not a tide.
+        self._reference = self._sum.turns(start - margin, end + margin, 0.01)
         if station.offsets is None:
             self.turns = [t for t in self._reference if start <= t.time <= end]
             return
@@ -217,55 +310,15 @@ class TideModel:
         self._times = [t.time for t in moved]
         self.turns = [t for t in moved if start <= t.time <= end]
 
-    def _raw(self, when: float) -> float:
-        t = when - self._origin
-        return self.station.mean + sum(a * cos(w * t + p) for a, w, p in self._waves)
-
-    def _slope(self, when: float) -> float:
-        t = when - self._origin
-        return -sum(a * w * sin(w * t + p) for a, w, p in self._waves)
-
-    def _turns(self, start: float, end: float) -> list[Turn]:
-        found: list[Turn] = []
-        before = self._slope(start)
-        at = start
-        while at < end:
-            after = self._slope(at + SCAN)
-            if before == 0 or before * after < 0:
-                a, b, fa = at, at + SCAN, before
-                for _ in range(10):
-                    middle = (a + b) / 2
-                    fm = self._slope(middle)
-                    if fa * fm <= 0:
-                        b = middle
-                    else:
-                        a, fa = middle, fm
-                when = (a + b) / 2
-                found.append(Turn(when, self._raw(when), before > 0))
-            before = after
-            at += SCAN
-        # A wiggle of under a centimetre is not a tide.
-        index = 0
-        while index + 1 < len(found):
-            if abs(found[index].height - found[index + 1].height) < 0.01:
-                del found[index : index + 2]
-                index = max(0, index - 1)
-            else:
-                index += 1
-        return [
-            t for i, t in enumerate(found)
-            if i == 0 or t.high != found[i - 1].high
-        ]
-
     def height(self, when: float) -> float:
         """Metres above the station's datum."""
         if self.station.offsets is None:
-            return self._raw(when)
+            return self._sum.value(when)
         # Between two moved turns, keep the shape of the reference station's curve.
         i = min(max(bisect_right(self._times, when) - 1, 0), len(self._moved) - 2)
         a, b = self._moved[i], self._moved[i + 1]
         ra, rb = self._reference[i], self._reference[i + 1]
         part = min(1.0, max(0.0, (when - a.time) / (b.time - a.time))) if b.time > a.time else 0.0
-        level = self._raw(ra.time + part * (rb.time - ra.time))
+        level = self._sum.value(ra.time + part * (rb.time - ra.time))
         span = rb.height - ra.height
         return a.height + ((level - ra.height) / span if span else part) * (b.height - a.height)

@@ -2,11 +2,12 @@
 
 Tides, the night sky and sunlight for Home Assistant, **calculated on your own server** from your home location. No account, no key, no cloud.
 
-![The three cards](docs/cards.png)
+![The four cards](docs/cards.png)
 
 | | What you get |
 | --- | --- |
 | **Tides** | The tide curve, highs and lows, from 6,125 stations in 127 countries. The closest one within 100 km is chosen for you. |
+| **Tidal currents** | When the water runs in, turns and runs out, and how fast, from 2,561 stations in US waters. The closest one within 25 km is chosen for you. |
 | **Night sky** | Where the Moon and planets are tonight and when they are up; meteor showers, eclipses and close pairings seen from your home; a calendar of them all. |
 | **Sunlight** | The UV index and solar power under a clear sky, time to sunburn, and daylight through the year. |
 
@@ -16,10 +17,10 @@ If you choose a weather entity, clouds are added to the night sky, UV and solar 
 
 1. In the Marketplace (HACS), add `https://github.com/FortranFour/earth-universe` as a custom repository of type *Integration*, download it and restart Home Assistant.
 2. *Settings → Devices & services → Add integration → Earth & Universe*. Everything is filled in from your home location; press *Submit*.
-3. Add the cards to a dashboard: *Earth & Universe: Tides*, *Night sky* and *Sunlight*.
+3. Add the cards to a dashboard: *Earth & Universe: Tides*, *Tidal current*, *Night sky* and *Sunlight*.
 
 ```yaml
-type: custom:earth-universe-tide-card   # or earth-universe-sky-card, earth-universe-sun-card
+type: custom:earth-universe-tide-card   # or earth-universe-current-card, -sky-card, -sun-card
 title: Tides                            # leave empty for no title
 ```
 
@@ -27,12 +28,18 @@ The sky card also takes `events`, how many coming events to list (6).
 
 ## How good is it?
 
-- **Tides** agree with NOAA's own predictions at La Jolla within 2 minutes and 0.03 ft. Elsewhere it depends on the station's data. Storms, wind and river flow are not in any tide prediction.
+- **Tides** agree with NOAA's own predictions within about 2 minutes and 0.03 ft at La Jolla, Seattle, Boston, Honolulu, East Point and Indian Key, and within 0.1 ft of a 23 ft tide at Anchorage, where a slow high can be 7 minutes off. Outside the US they have not been compared with official tables.
+- **Tidal currents** agree with NOAA within 3 minutes and 0.03 knots at four of the six stations compared. The weakest was Galveston, at 17 minutes and 0.15 knots.
+- Storms, wind and river flow are not in any of these predictions.
 - **Positions and eclipses** come from [PyEphem](https://rhodesmill.org/pyephem/), normally good to about a minute for rising and setting.
 - **UV and solar power** are for a cloudless day with typical ozone. Real values are often lower. The clouds are an estimate.
 - **Time to sunburn** is a rough guide for unprotected skin, not medical advice.
 
-**Do not use the tides for navigation.** For an eclipse of the Sun, use eclipse glasses.
+**Do not use the tides or currents for navigation.** For an eclipse of the Sun, use eclipse glasses.
+
+## Why a station?
+
+The Sun and Moon set the rhythm of the tide, but the shape of the coast and the sea floor decides how high it gets and how late it comes. That cannot be worked out from a map; it has to be measured. A station is a place where it was, over months or years. Its measurements become a list of constants, and from those the tide can be calculated for any date without the station. So the prediction is for the station, not for your house, and the closest one is usually, but not always, the best match for your beach.
 
 ## Tide data
 

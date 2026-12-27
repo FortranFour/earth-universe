@@ -1,6 +1,6 @@
 # Tide data
 
-`stations.jsonl.gz` and `waves.json` are packed by `dev/build_stations.mjs` from the
+`stations.jsonl.gz`, `currents.jsonl.gz` and `waves.json` are packed by `dev/build_stations.mjs` from the
 [Neaps tide database](https://github.com/openwatersio/tide-database) 0.10.20260924 and
 its tide predictor (MIT). Heights are rounded to 0.1 mm, timings to 0.1°, and waves
 under 0.5 mm are left out. The stations come from:
