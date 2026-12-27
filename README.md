@@ -28,7 +28,7 @@ The sky card also takes `events`, how many coming events to list (6).
 ## How good is it?
 
 - **Tides** agree with NOAA's own predictions at La Jolla within 2 minutes and 0.03 ft. Elsewhere it depends on the station's data. Storms, wind and river flow are not in any tide prediction.
-- **Positions and eclipses** come from [PyEphem](https://rhodesmill.org/pyephem/), good to well under a minute for rising and setting.
+- **Positions and eclipses** come from [PyEphem](https://rhodesmill.org/pyephem/), normally good to about a minute for rising and setting.
 - **UV and solar power** are for a cloudless day with typical ozone. Real values are often lower. The clouds are an estimate.
 - **Time to sunburn** is a rough guide for unprotected skin, not medical advice.
 

@@ -19,7 +19,7 @@ NOW = "2026-12-27 15:30:00+00:00"
 async def home(hass, freezer):
     freezer.move_to(NOW)
     await hass.config.async_set_time_zone("America/Los_Angeles")
-    hass.config.latitude, hass.config.longitude, hass.config.elevation = 32.87, -117.24, 100
+    hass.config.latitude, hass.config.longitude, hass.config.elevation = 32.867, -117.257, 5
     hass.config.units = US_CUSTOMARY_SYSTEM
     return hass
 
