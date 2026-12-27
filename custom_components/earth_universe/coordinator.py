@@ -82,6 +82,7 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_setup(self) -> None:
         if name := self.config_entry.data.get(CONF_TIME_ZONE):
             self.zone = await dt_util.async_get_time_zone(name) or self.zone
+        self.sky.zone = self.zone
         self.station = await self._async_station(CONF_STATION, load_station, TIDE_REACH_KM)
         self.current_station = await self._async_station(CONF_CURRENT, load_current, CURRENT_REACH_KM)
 
@@ -445,6 +446,7 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "planets": (self.data or {}).get("planets"),
             "month": self.sky.phases(self._week_start(), 35),
             "south": self.latitude < 0,
+            "declination": self.sky.declination(now),
             "clouds": [[when, cover] for when, cover in self.clouds if start - 3600 <= when <= end + 3600],
             "night_cloud": (self.data or {}).get("night_cloud"),
             "events": [event.as_dict() | {"cloud": self.cloud_at(event.time)}

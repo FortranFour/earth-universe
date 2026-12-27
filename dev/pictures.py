@@ -67,6 +67,7 @@ def light(page):
 def dark(page):
     press(page, "tide", "week")
     press(page, "sky", "month")
+    page.evaluate("page.children[1]._turn(120)")
     slide(page, "sun", "year", 0.5)
     skin(page, 4)
     slide(page, "burn", "start", 0.38, True)

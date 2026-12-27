@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+- The night sky can face any way. Drag the sky or turn the compass dial under it, or tap a side of the dial.
+- On a phone the sky follows the phone's compass, corrected to true north. It is on unless you turn it off, with *Turn the sky with the phone's compass* in the card editor, `compass: false`, or the button on the card. An iPhone asks once, when you tap the sky. The phone has to reach Home Assistant by an https address.
+- Full moons have their North American names: Wolf, Harvest, Blue and so on.
+
 ## 0.5.0
 
 - A solar forecast for the Energy dashboard, worked out on your server. Choose the meter of your panels and it learns from the last two weeks, so there is nothing to fill in about their size or direction, and the shade at each hour is taken in. Sensors for today, what is left of today, tomorrow, this and the next hour, and the power now.

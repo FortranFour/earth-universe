@@ -8,10 +8,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime, tzinfo
 from math import asin, atan2, cos, degrees, pi, radians, sin, sqrt
 from typing import Any
 
 import ephem
+from pygeomag import GeoMag
 
 DAY = 86400.0
 EPOCH = 25567.5  # 1970 in the library's day count
@@ -122,6 +124,8 @@ class Sky:
         self.latitude = latitude
         self.longitude = longitude
         self.elevation = max(0.0, elevation)
+        # The clock that decides which month a full moon is in.
+        self.zone: tzinfo = UTC
 
     def _observer(self, when: float, refraction: bool = True) -> ephem.Observer:
         place = ephem.Observer()
@@ -273,15 +277,48 @@ class Sky:
         """Full moons, and the close ones."""
         found = []
         date = ephem.next_full_moon(_date(start))
+        before = _seconds(ephem.previous_full_moon(_date(start)))
         while (at := _seconds(date)) <= end:
             km = round(ephem.Moon(date).earth_distance * ephem.meters_per_au / 1000)
             close = km < 360000
             found.append(
                 Event("full_moon", "Full moon, close to Earth" if close else "Full moon", at, at, at,
-                      f"{km:,} km ({round(km * 0.621371):,} miles) away", {"distance_km": km})
+                      f"{self._moon_name(at, before)}, {km:,} km ({round(km * 0.621371):,} miles) away",
+                      {"distance_km": km})
             )
+            before = at
             date = ephem.next_full_moon(date + 1)
         return found
+
+    def _moon_name(self, at: float, before: float) -> str:
+        """What a full moon is called in North America."""
+        when = datetime.fromtimestamp(at, self.zone)
+        last = datetime.fromtimestamp(before, self.zone)
+        if (when.year, when.month) == (last.year, last.month):
+            return "Blue Moon"
+        # The Harvest Moon is the one nearest to the September equinox, and the
+        # Hunter's Moon comes after it.
+        equinox = _seconds(ephem.next_autumnal_equinox(f"{when.year}/7/1"))
+        harvest = min(
+            (_seconds(ephem.previous_full_moon(_date(equinox))), _seconds(ephem.next_full_moon(_date(equinox)))),
+            key=lambda t: abs(t - equinox),
+        )
+        if abs(at - harvest) < DAY:
+            return "Harvest Moon"
+        if abs(at - _seconds(ephem.next_full_moon(_date(harvest + DAY)))) < DAY:
+            return "Hunter's Moon"
+        return ("Wolf", "Snow", "Worm", "Pink", "Flower", "Strawberry", "Buck", "Sturgeon", "Corn", "Hunter's",
+                "Beaver", "Cold")[when.month - 1] + " Moon"
+
+    def declination(self, when: float) -> float | None:
+        """How far a compass points east of true north, in degrees."""
+        year = datetime.fromtimestamp(when, UTC)
+        try:
+            return round(GeoMag().calculate(
+                glat=self.latitude, glon=self.longitude, alt=0, time=year.year + (year.timetuple().tm_yday - 1) / 365
+            ).d, 1)
+        except (ValueError, ArithmeticError):
+            return None
 
     def meteor_showers(self, start: float, end: float) -> list[Event]:
         """The nights worth staying up for, with the rate to expect from here."""

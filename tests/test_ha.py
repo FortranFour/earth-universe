@@ -288,6 +288,21 @@ async def test_uv_level(home):
     assert [sun.uv_level(v) for v in (2.4, 2.6, 5.6, 8, 11)] == ["low", "moderate", "high", "very_high", "extreme"]
 
 
+def test_full_moon_names():
+    """As in the almanacs for 2026 and 2027."""
+    sky = Sky(32.867, -117.257, 5)
+    sky.zone = ZoneInfo("America/Los_Angeles")
+    names = [event.detail.split(",")[0] for event in sky.full_moons(1767254400, 1830297600)]
+    assert names[:14] == ["Wolf Moon", "Snow Moon", "Worm Moon", "Pink Moon", "Flower Moon", "Blue Moon", "Strawberry Moon",
+                          "Buck Moon", "Sturgeon Moon", "Harvest Moon", "Hunter's Moon", "Beaver Moon", "Cold Moon", "Wolf Moon"]
+
+
+@pytest.mark.parametrize(("lat", "lon", "east"), [(32.87, -117.25, 10.9), (47.6, -122.3, 14.8), (-33.9, 151.2, 12.8)])
+def test_compass_correction(lat, lon, east):
+    """From the World Magnetic Model for the end of 2026."""
+    assert Sky(lat, lon).declination(1798400000) == pytest.approx(east, abs=0.15)
+
+
 def test_moonlight():
     """A full Moon high up gives a quarter to a third of a lux; a new one none."""
     sky = Sky(32.867, -117.257, 5)

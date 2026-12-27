@@ -52,6 +52,10 @@ const STYLE = `
   .halo { paint-order: stroke; stroke: var(--card-background-color, #fff); stroke-width: 3px; stroke-linejoin: round; }
   .night text { fill: #b9c7d8; }
   .night text.strong { fill: #fff; paint-order: stroke; stroke: #0b1a2e; stroke-width: 3px; }
+  .compass { display: flex; gap: 12px; align-items: center; margin: 8px 4px 2px; }
+  .compass svg { width: 72px; height: 72px; flex: none; touch-action: none; cursor: grab; border-radius: 50%; }
+  .compass button { margin-left: auto; }
+  svg[data-drag=turn] { cursor: grab; }
   .moon { display: flex; gap: 12px; align-items: center; margin: 14px 4px 0; }
   .moon svg { width: 52px; height: 52px; flex: none; }
   ul { list-style: none; margin: 4px 0 0; padding: 0; }
@@ -79,9 +83,10 @@ const STYLE = `
   .types b { color: var(--primary-text-color); font-weight: 500; }
 `;
 
+const COMPASS = { name: 'compass', default: true, selector: { boolean: {} } };
 const PLACE = { name: 'place', selector: { config_entry: { integration: 'earth_universe' } } };
 const SUMMARY = { name: 'summary', selector: { boolean: {} } };
-const LABELS = { title: 'Title (leave empty for none)', summary: 'Summary at the top', place: 'Place (home if empty)', events: 'How many coming events' };
+const LABELS = { title: 'Title (leave empty for none)', summary: 'Summary at the top', place: 'Place (home if empty)', events: 'How many coming events', compass: 'Turn the sky with the phone’s compass' };
 const computeLabel = (s) => LABELS[s.name] || s.name;
 
 class EarthCard extends HTMLElement {
@@ -101,7 +106,8 @@ class EarthCard extends HTMLElement {
         if (!this._held && event.pointerType !== 'mouse') return;
         clearTimeout(this._fade);
         const box = svg.getBoundingClientRect();
-        this._drag(svg.dataset.drag, ((event.clientX - box.left) / box.width) * this._width, this._held);
+        const [fx, fy] = [(event.clientX - box.left) / box.width, (event.clientY - box.top) / box.height];
+        this._drag(svg.dataset.drag, fx * this._width, this._held, { down: event.type === 'pointerdown', fx, fy });
       };
       // A reading stays a few seconds after the finger lifts.
       const leave = (event) => {
@@ -115,9 +121,10 @@ class EarthCard extends HTMLElement {
       this._body.addEventListener('pointermove', touch);
       for (const name of ['pointerup', 'pointercancel', 'pointerleave']) this._body.addEventListener(name, leave);
       this._body.addEventListener('input', (event) => { this._skin = Number(event.target.value); this._draw(); });
+      this._body.addEventListener('keydown', (event) => { if (this._key?.(event)) event.preventDefault(); });
       this._body.addEventListener('click', (event) => {
         const button = event.target.closest?.('button[data-act]');
-        if (button) { this._act(button.dataset.act); this._draw(); }
+        if (button) { this._act(button.dataset.act); this._draw(); } else this._tap?.(event.target.closest?.('svg[data-drag]')?.dataset.drag);
       });
     }
     this._draw();
@@ -495,6 +502,13 @@ const EVENT_ICONS = {
   season: 'mdi:white-balance-sunny', lunar_eclipse: 'mdi:moon-waning-crescent', solar_eclipse: 'mdi:weather-sunny-off',
 };
 
+// Degrees of the horizon that fit across the picture.
+const VIEW = 200;
+const touching = () => window.matchMedia('(pointer: coarse)').matches;
+// Kept for this browser only, and not needed.
+const recall = (key) => { try { return localStorage.getItem(`earth-universe-${key}`); } catch { return null; } };
+const remember = (key, value) => { try { localStorage.setItem(`earth-universe-${key}`, value); } catch { /* Not kept. */ } };
+
 class SkyCard extends EarthCard {
   static card = 'sky';
 
@@ -515,6 +529,154 @@ class SkyCard extends EarthCard {
   }
 
   static heading = 'Night sky';
+
+  // ---- Which way it faces: by hand, by the phone's compass, or where the planets cross ----
+  connectedCallback() {
+    super.connectedCallback();
+    if (recall('compass') !== 'off') this._startCompass(false);
+  }
+
+  disconnectedCallback() {
+    super.disconnectedCallback();
+    this._stopCompass();
+  }
+
+  _facing() {
+    if (this._follow === 'on' && this._heading != null) return this._heading;
+    this._turned ??= Number(recall('facing') ?? NaN);
+    return Number.isFinite(this._turned) ? this._turned : this._data.south ? 0 : 180;
+  }
+
+  _turn(to) {
+    if (this._follow === 'on') this._stopCompass();
+    this._turned = ((to % 360) + 360) % 360;
+    remember('facing', Math.round(this._turned));
+    this._draw();
+  }
+
+  _drag(chart, x, held, more) {
+    if (chart !== 'turn' && chart !== 'dial') { super._drag(chart, x, held, more); return; }
+    if (!held || !this._data) return;
+    const spin = Math.atan2(more.fx - 0.5, 0.5 - more.fy) / RAD;
+    if (more.down) { this._grab = { fx: more.fx, spin, from: this._facing(), moved: false }; return; }
+    const g = this._grab;
+    if (!g) return;
+    const by = chart === 'turn' ? (g.fx - more.fx) * VIEW : ((((g.spin - spin) % 360) + 540) % 360) - 180;
+    if (!g.moved && Math.abs(by) < 3) return;
+    g.moved = true;
+    this._turn(g.from + by);
+  }
+
+  // A tap on the dial turns to that side; a tap on the sky lets an iPhone ask about its compass.
+  _tap(chart) {
+    if (!this._grab || this._grab.moved) return;
+    if (chart === 'dial') this._turn(Math.round((this._facing() + this._grab.spin) / 45) * 45);
+    else if (chart === 'turn' && this._follow === 'ask') this._startCompass(true);
+  }
+
+  _key(event) {
+    if (!event.target.matches?.('svg[data-drag=dial]')) return false;
+    const by = { ArrowRight: 15, ArrowUp: 15, ArrowLeft: -15, ArrowDown: -15 }[event.key];
+    if (!by) return false;
+    this._turn(Math.round((this._facing() + by) / 15) * 15);
+    return true;
+  }
+
+  _act(what) {
+    if (what !== 'compass') { super._act(what); return; }
+    if (this._follow === 'on') { this._stopCompass(); remember('compass', 'off'); return; }
+    remember('compass', 'on');
+    this._startCompass(true);
+  }
+
+  _canFollow() { return ['on', 'off', 'ask'].includes(this._follow); }
+
+  _compassWords() {
+    if (this._follow === 'on') return 'Following your phone.';
+    if (this._follow === 'ask') return 'Tap the sky to follow your phone’s compass, or drag it to turn.';
+    const phone = touching() && Math.min(window.screen.width, window.screen.height) < 500;
+    return `Drag the sky or the dial to turn.${phone && !window.isSecureContext && this._config.compass !== false ? ' Your phone’s compass needs an https address.' : ''}`;
+  }
+
+  async _startCompass(tapped) {
+    this._stopCompass();
+    if (this._config?.compass === false || !touching() || !window.isSecureContext || !('DeviceOrientationEvent' in window)) { this._follow = 'none'; return; }
+    // An iPhone lets a page ask only when it is tapped.
+    if (typeof window.DeviceOrientationEvent.requestPermission === 'function') {
+      let answer = 'later';
+      try { answer = await window.DeviceOrientationEvent.requestPermission(); } catch { /* Not without a tap. */ }
+      if (answer !== 'granted') { this._follow = tapped && answer === 'denied' ? 'none' : 'ask'; this._draw(); return; }
+    }
+    if (!this.isConnected) return;
+    const kind = 'ondeviceorientationabsolute' in window ? 'deviceorientationabsolute' : 'deviceorientation';
+    const turn = (event) => this._sensed(event);
+    window.addEventListener(kind, turn);
+    this._quiet = () => window.removeEventListener(kind, turn);
+    this._follow = 'wait';
+    // Many tablets have no compass: then there is nothing to follow.
+    this._patience = setTimeout(() => { if (this._follow === 'wait') { this._stopCompass(); this._follow = 'none'; this._draw(); } }, 4000);
+  }
+
+  _stopCompass() {
+    clearTimeout(this._patience);
+    this._quiet?.();
+    this._quiet = null;
+    this._soft = null;
+    this._level = null;
+    if (this._follow === 'on' || this._follow === 'wait') this._follow = 'off';
+  }
+
+  _sensed(event) {
+    const magnetic = this._bearing(event);
+    if (magnetic == null) return;
+    const real = (magnetic + (this._data?.declination || 0)) * RAD;
+    // Steadied a little, going round the short way.
+    const k = this._soft ? 0.25 : 1;
+    this._soft = [0, 1].map((i) => (1 - k) * (this._soft?.[i] ?? 0) + k * (i ? Math.cos(real) : Math.sin(real)));
+    const heading = (Math.atan2(...this._soft) / RAD + 360) % 360;
+    const first = this._follow !== 'on';
+    this._follow = 'on';
+    const moved = this._heading == null ? 360 : Math.abs(((heading - this._heading + 540) % 360) - 180);
+    const box = this.getBoundingClientRect();
+    if (!first && (moved < 0.7 || Date.now() - (this._drawn || 0) < 80 || box.bottom < 0 || box.top > window.innerHeight)) return;
+    this._heading = heading;
+    this._drawn = Date.now();
+    this._draw();
+  }
+
+  // The way someone holding it faces, whether it lies flat or stands up: along the top of
+  // the screen and out of its back, together.
+  _bearing(event) {
+    const { alpha, beta, gamma } = event;
+    const apple = event.webkitCompassHeading;
+    if (alpha == null || beta == null || gamma == null) return null;
+    if (apple == null && !event.absolute) return null;
+    if (apple != null && (apple < 0 || event.webkitCompassAccuracy < 0)) return null;
+    const [ca, sa, cb, sb, cg, sg] = [alpha, beta, gamma].flatMap((v) => [Math.cos(v * RAD), Math.sin(v * RAD)]);
+    const X = [ca * cg - sa * sb * sg, sa * cg + ca * sb * sg];
+    const Y = [-sa * cb, ca * cb];
+    const Z = [ca * sg + sa * sb * cg, sa * sg - ca * sb * cg];
+    const turn = (window.screen.orientation?.angle ?? window.orientation ?? 0) * RAD;
+    const ahead = [0, 1].map((i) => Math.cos(turn) * Y[i] + Math.sin(turn) * X[i] - Z[i]);
+    const of = (v) => (Math.atan2(v[0], v[1]) / RAD + 360) % 360;
+    if (apple == null) return of(ahead);
+    // An iPhone counts alpha from wherever it was at first, and its compass is only sure
+    // when it is not upright. So the one is set by the other while it is lying down.
+    if (Math.abs(beta) < 50 && Math.abs(gamma) < 50) this._level = apple - of(Y);
+    return this._level == null ? apple : (of(ahead) + this._level + 720) % 360;
+  }
+
+  // Turned so that the side being faced is at the top, like a compass in the hand.
+  _dial(facing) {
+    let s = '<circle cx="50" cy="50" r="47" fill="#0b1a2e" stroke="#3c5a7d" stroke-width="2"/>';
+    let rose = '';
+    for (let a = 0; a < 360; a += 15) rose += `<line x1="50" x2="50" y1="7" y2="${a % 45 ? 11 : 15}" stroke="#b9c7d8" stroke-width="${a % 45 ? 1 : 2}" transform="rotate(${a} 50 50)"/>`;
+    ['N', 'E', 'S', 'W'].forEach((n, i) => {
+      const at = (i * 90 - facing) * RAD;
+      s += `<text x="${(50 + 26 * Math.sin(at)).toFixed(1)}" y="${(55.5 - 26 * Math.cos(at)).toFixed(1)}" text-anchor="middle" style="font-size:16px;font-weight:500;fill:${n === 'N' ? '#ff9b66' : '#fff'}">${n}</text>`;
+    });
+    return `${s}<g transform="rotate(${(-facing).toFixed(1)} 50 50)">${rose}</g><path d="M44 1h12l-6 11Z" fill="#f47230"/><circle cx="50" cy="50" r="3" fill="#b9c7d8"/>`;
+  }
 
   static nothing = '';
 
@@ -537,11 +699,12 @@ class SkyCard extends EarthCard {
     else if (this._picked && this._kept) at = this._picked;
     this._picked = at;
 
-    // The view: all round the horizon, with the side the planets cross in the middle.
+    // What is seen when facing one way: a little more than half the horizon.
     const H = 210;
     const ground = H - 24;
-    const middle = d.south ? 0 : 180;
-    const px = (az) => ((((az - middle + 540) % 360) / 360) * W);
+    const facing = this._facing();
+    const aside = (az) => ((((az - facing) % 360) + 540) % 360) - 180;
+    const px = (az) => (0.5 + aside(az) / VIEW) * W;
     const py = (alt) => ground - (clamp(alt, 0, 90) / 90) * (ground - 14);
     let s = '<defs><linearGradient id="n" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0b1a2e"/><stop offset="1" stop-color="#1d3a5c"/></linearGradient></defs>'
       + `<rect width="${W}" height="${H}" rx="10" fill="url(#n)"/>`;
@@ -557,26 +720,27 @@ class SkyCard extends EarthCard {
       s += `<circle cx="${px(az).toFixed(1)}" cy="${py(alt).toFixed(1)}" r="${clamp(2.1 - mag * 0.5, 0.7, 2.6).toFixed(1)}" fill="#fff" opacity="0.85"><title>${html(name)}</title></circle>`;
     }
     const up = [];
+    const behind = [];
     for (const name of Object.keys(d.tracks)) {
       let path = '';
       let last = null;
       for (const [alt, az] of d.tracks[name]) {
         if (alt < 0) { last = null; continue; }
         const p = [px(az), py(alt)];
-        path += `${last && Math.abs(p[0] - last[0]) < W / 3 ? 'L' : 'M'}${p[0].toFixed(1)} ${p[1].toFixed(1)}`;
+        path += `${last && Math.abs(p[0] - last[0]) < W / 2 ? 'L' : 'M'}${p[0].toFixed(1)} ${p[1].toFixed(1)}`;
         last = p;
       }
       s += `<path d="${path}" fill="none" stroke="${COLORS[name]}" stroke-width="1.5" opacity="0.45"/>`;
       const [alt, az] = this._where(name, at);
-      if (alt > 0) up.push({ name, alt, az, x: px(az), y: py(alt) });
+      if (alt > 0) (Math.abs(aside(az)) < VIEW / 2 - 2 ? up : behind).push({ name, alt, az, x: px(az), y: py(alt) });
     }
     s += `<rect y="${ground}" width="${W}" height="${H - ground}" fill="#0a1424"/><rect y="${ground - 1}" width="${W}" height="2" fill="#3c5a7d"/>`;
     const names = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
     names.forEach((n, i) => {
       const xx = px(i * 45);
-      if (xx > 8 && xx < W - 8) s += `<text class="${n.length === 1 ? 'strong' : ''}" x="${xx}" y="${H - 7}" text-anchor="middle">${n}</text>`;
-      else if (xx <= 8) s += `<text class="strong" x="5" y="${H - 7}">${n}</text><text class="strong" x="${W - 5}" y="${H - 7}" text-anchor="end">${n}</text>`;
+      if (xx > 10 && xx < W - 10) s += `<text class="${n.length === 1 ? 'strong' : ''}" x="${xx.toFixed(1)}" y="${H - 7}" text-anchor="middle">${n}</text>`;
     });
+    s += `<path d="M${W / 2 - 5} ${ground + 1}h10l-5 5Z" fill="#f47230"/>`;
     const placed = [];
     for (const b of up.sort((a, c) => a.y - c.y)) {
       const r = b.name === 'Moon' ? 7 : 4.5;
@@ -631,7 +795,8 @@ class SkyCard extends EarthCard {
     }
     if (night) g += `<line class="now" x1="${tx(now)}" x2="${tx(now)}" y1="${rt - 3}" y2="${rb}"/>`;
     g += `<line class="cursor" x1="${tx(at)}" x2="${tx(at)}" y1="${rt - 3}" y2="${rb}"/>`;
-    const list = up.filter((b) => b.alt > 5).map((b) => b.name);
+    const list = [...up, ...behind].filter((b) => b.alt > 5).map((b) => b.name);
+    const hidden = behind.filter((b) => b.alt > 5).map((b) => b.name);
     const cloudAt = d.clouds.find(([t]) => Math.abs(t - at) <= 1800);
     const tip = `${this._clock(at)}: ${list.length ? `${list.join(', ')} up` : 'no planets up'}${cloudAt ? `, ${Math.round(cloudAt[1])}% cloud cover` : ''}`;
 
@@ -648,7 +813,10 @@ class SkyCard extends EarthCard {
       <div class="when">${html(e.time - now > 300 * DAY ? far(e.time) : `${this._format({ weekday: 'short' })(e.time)} ${dayDate(e.time)}`)}<div class="label">${html(this._clock(e.time))}</div></div></li>`).join('');
     const eclipses = d.events.filter((e, i) => i >= wanted && /eclipse/.test(e.kind));
     const nextEclipse = eclipses.length ? `<div class="note">Next eclipse seen from here: ${html(eclipses[0].title.toLowerCase())}, ${html(far(eclipses[0].time))}.</div>` : '';
-    return `${facts}<svg class="night" viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="The sky at ${html(this._clock(at))}">${s}</svg>
+    const compassRow = `<div class="compass"><svg data-drag="dial" viewBox="0 0 100 100" role="slider" tabindex="0" aria-label="Direction you are facing" aria-valuemin="0" aria-valuemax="359" aria-valuenow="${Math.round(facing)}" aria-valuetext="${compass(facing)}">${this._dial(facing)}</svg>
+      <div><div class="value">Facing ${compass(facing)}</div><div class="label">${html([this._compassWords(), hidden.length ? `Behind you: ${listed(hidden)}.` : ''].filter(Boolean).join(' '))}</div></div>
+      ${this._canFollow() ? `<button data-act="compass" aria-pressed="${this._follow === 'on'}">Compass</button>` : ''}</div>`;
+    return `${facts}<svg class="night" data-drag="turn" viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="The sky at ${html(this._clock(at))}, facing ${compass(facing)}">${s}</svg>${compassRow}
       <svg data-drag="when" viewBox="0 0 ${W} ${TH}" height="${TH}" role="img" aria-label="When the Moon and planets are up" style="margin-top:6px">${g}</svg>
       <div class="tip">${html(tip)}${this._at ? '' : '. Slide along the bars for another time.'}</div>${moon}${events ? `<h3>Coming up</h3><ul>${events}</ul>` : ''}${nextEclipse}`;
   }
@@ -682,7 +850,7 @@ class SkyCard extends EarthCard {
 
   static getConfigForm() {
     return {
-      schema: [{ name: 'title', selector: { text: {} } }, SUMMARY, { name: 'events', default: 6, selector: { number: { min: 0, max: 20, mode: 'box' } } }, PLACE],
+      schema: [{ name: 'title', selector: { text: {} } }, SUMMARY, { name: 'events', default: 6, selector: { number: { min: 0, max: 20, mode: 'box' } } }, COMPASS, PLACE],
       computeLabel,
     };
   }

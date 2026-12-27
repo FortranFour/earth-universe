@@ -35,7 +35,9 @@ summary: true                           # the main points in words, at the top; 
 
 All of this is in the card editor too. The summary is tinted with your theme's primary color.
 
-The sky card also takes `events`, how many coming events to list (6).
+The sky card also takes `events`, how many coming events to list (6), and `compass`, whether it follows the phone's compass (`true`).
+
+**Which way the sky faces:** drag it sideways, or turn the dial under it. On a phone it turns with you as you do, held flat or up against the sky. Phones only allow that on an https address, and an iPhone first asks, when you tap the sky. A phone's compass can be several degrees off, more so near metal.
 
 **Another place**, such as a holiday home: add the integration again and choose the location and its time zone. Each card then has a *Place* choice.
 

@@ -99,6 +99,71 @@ with sync_playwright() as p:
         finger.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
 
     check("phone: no summary unless asked for", page.evaluate("page.children[0].shadowRoot.querySelector('.summary')"), None)
+    # The phone's compass, on the night sky. This browser only pretends to have one.
+    sky = page.context.new_page()
+    sky.on("pageerror", lambda e: errors.append(str(e)))
+    sky.goto(f"http://127.0.0.1:{server.server_port}/dev/harness.html")
+    sky.evaluate("localStorage.clear(); delete DeviceOrientationEvent.requestPermission; make(['earth-universe-sky-card'],false,370)")
+    sky.wait_for_timeout(400)
+    facing = "page.children[0].shadowRoot.querySelector('.compass .value').textContent"
+    check("compass: faces south at first", sky.evaluate(facing), "Facing south")
+    held = """([alpha, beta, gamma]) => { for (let i = 0; i < 40; i++) window.dispatchEvent(new DeviceOrientationEvent(
+      'deviceorientationabsolute', { alpha, beta, gamma, absolute: true })); }"""
+
+    def heading(alpha, beta, gamma):
+        for _ in range(3):
+            sky.evaluate(held, [alpha, beta, gamma])
+            sky.wait_for_timeout(120)
+        sky.evaluate(held, [alpha, beta, gamma])
+        return sky.evaluate("Number(page.children[0].shadowRoot.querySelector('[data-drag=dial]').getAttribute('aria-valuenow'))")
+
+    # Alpha counts the other way round from a compass; San Diego is 11 degrees off magnetic north.
+    close = lambda want: lambda got: abs((got - want + 540) % 360 - 180) <= 2
+    check("compass: flat, west", heading(90, 0, 0), close(281))
+    check("compass: upright, west", heading(90, 90, 0), close(281))
+    check("compass: tilted back over the head, north", heading(0, 120, 0), close(11))
+    check("compass: a little aslant, east", heading(270, 45, 0), close(101))
+    check("compass: says so", sky.evaluate("page.children[0].shadowRoot.querySelector('.compass').textContent"), lambda t: "Following your phone" in t)
+    if OUT:
+        sky.screenshot(path=f"{OUT}/compass.png")
+    # An iPhone: asks at a tap, and counts alpha from anywhere.
+    sky.evaluate("""() => { localStorage.clear(); let tapped = false; window.addEventListener('click', () => { tapped = true; }, true);
+      DeviceOrientationEvent.requestPermission = async () => { if (!tapped) throw new Error('tap'); return 'granted'; };
+      make(['earth-universe-sky-card'], false, 370); }""")
+    sky.wait_for_timeout(400)
+    check("iPhone: waits for a tap", sky.evaluate("page.children[0].shadowRoot.querySelector('.compass').textContent"), lambda t: "Tap the sky" in t)
+    box = sky.evaluate("(()=>{const b=page.children[0].shadowRoot.querySelector('[data-drag=turn]').getBoundingClientRect();return [b.x,b.y,b.width,b.height]})()")
+    sky.touchscreen.tap(box[0] + 100, box[1] + 60)
+    sky.wait_for_timeout(200)
+    apple = """([kind, alpha, beta, compass]) => { for (let i = 0; i < 40; i++) { const e = new DeviceOrientationEvent(kind, { alpha, beta, gamma: 0 });
+      Object.defineProperty(e, 'webkitCompassHeading', { value: compass }); Object.defineProperty(e, 'webkitCompassAccuracy', { value: 10 }); window.dispatchEvent(e); } }"""
+    now = "Number(page.children[0].shadowRoot.querySelector('[data-drag=dial]').getAttribute('aria-valuenow'))"
+    for kind in ("deviceorientation", "deviceorientationabsolute"):
+        # Flat and facing 200 by its compass; then upright and turned 40 to the right, where its compass misleads.
+        for args in ([kind, 77, 5, 200], [kind, 37, 88, 60]):
+            for _ in range(4):
+                sky.evaluate(apple, args)
+                sky.wait_for_timeout(120)
+    check("iPhone: upright", sky.evaluate(now), close(251))
+    # Turning by hand lets go of the compass.
+    dial = sky.evaluate("(()=>{const b=page.children[0].shadowRoot.querySelector('[data-drag=dial]').getBoundingClientRect();return [b.x+b.width/2,b.y+b.height/2,b.width/2]})()")
+    before = sky.evaluate(now)
+    sky.mouse.move(dial[0], dial[1] - dial[2] * 0.7)
+    sky.mouse.down()
+    sky.mouse.move(dial[0] - dial[2] * 0.5, dial[1] - dial[2] * 0.5, steps=4)
+    sky.mouse.move(dial[0] - dial[2] * 0.7, dial[1], steps=4)
+    sky.mouse.up()
+    check("dial: a quarter turn by hand", sky.evaluate(now), close(before + 90))
+    sky.evaluate("page.children[0].shadowRoot.querySelector('[data-drag=dial]').focus()")
+    before = sky.evaluate(now)
+    sky.keyboard.press("ArrowLeft")
+    check("dial: by keyboard", sky.evaluate(now), lambda n: 0 < (before - n) % 360 <= 23)
+    before = sky.evaluate(now)
+    sky.mouse.move(box[0] + 200, box[1] + 60)
+    sky.mouse.down()
+    sky.mouse.move(box[0] + 100, box[1] + 60, steps=5)
+    sky.mouse.up()
+    check("sky: dragged sideways", sky.evaluate(now), close(before + 100 / box[2] * 200))
     if OUT:
         page.screenshot(path=f"{OUT}/phone.png", full_page=True)
     chip = "page.children[0].shadowRoot.querySelector('.label').textContent"
