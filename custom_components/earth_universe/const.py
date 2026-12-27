@@ -1,7 +1,7 @@
 """Names used across Earth & Universe."""
 
 DOMAIN = "earth_universe"
-VERSION = "0.4.1"
+VERSION = "0.4.2"
 
 CONF_STATION = "station"
 CONF_CURRENT = "current"

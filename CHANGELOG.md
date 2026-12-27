@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2
+
+- Clouds are plural: "Some clouds tonight".
+
 ## 0.4.1
 
 - After a restart, clouds and air pressure appear as soon as the weather entity is ready, instead of up to five minutes later.

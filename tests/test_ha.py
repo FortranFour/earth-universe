@@ -88,14 +88,14 @@ async def test_inland_has_no_tides(home):
 
 async def test_weather_is_optional(home):
     await start(home)
-    assert home.states.get("sensor.sky_cloud_tonight") is None
+    assert home.states.get("sensor.sky_clouds_tonight") is None
     assert float(home.states.get("sensor.sunlight_clear_sky_uv_index").state) >= 0
 
 
 async def test_weather(home):
     weather(home)
     await start(home, weather="weather.home")
-    assert 0 <= int(home.states.get("sensor.sky_cloud_tonight").state) <= 100
+    assert 0 <= int(home.states.get("sensor.sky_clouds_tonight").state) <= 100
     clear = float(home.states.get("sensor.sunlight_clear_sky_solar_power").state)
     assert float(home.states.get("sensor.sunlight_solar_power_with_clouds").state) <= clear
     entry = home.config_entries.async_entries(DOMAIN)[0]
@@ -113,14 +113,14 @@ async def test_weather_that_starts_late(home, hass_ws_client, monkeypatch):
         await client.send_json({"id": number, "type": "earth_universe/card", "card": "sky"})
         return (await client.receive_json())["result"]["waiting"]
 
-    assert home.states.get("sensor.sky_cloud_tonight").state == "unknown" and await waiting(1)
+    assert home.states.get("sensor.sky_clouds_tonight").state == "unknown" and await waiting(1)
     home.states.async_set("weather.home", "unavailable")
     await home.async_block_till_done()
     assert not coordinator.clouds and await waiting(2)
     # The entity is there a moment before its forecast is.
     weather(home)
     await home.async_block_till_done(wait_background_tasks=True)
-    assert 0 <= int(home.states.get("sensor.sky_cloud_tonight").state) <= 100
+    assert 0 <= int(home.states.get("sensor.sky_clouds_tonight").state) <= 100
     assert not await waiting(3)
     # And it does not ask again at every change.
     asked = coordinator._forecast_at
