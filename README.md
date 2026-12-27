@@ -2,7 +2,16 @@
 
 Tides, the night sky and sunlight for Home Assistant, **calculated on your own server** from your home location. No account, no key, no cloud.
 
-![The five cards](docs/cards.png)
+![The five cards in the evening, dark theme, with the week of tides and the month of the Moon open](docs/cards.png)
+
+<details>
+<summary>The same cards by day, light theme</summary>
+
+![The five cards in the morning, light theme](docs/cards-light.png)
+
+</details>
+
+*Sample data for La Jolla, California. Any location works.*
 
 | | What you get |
 | --- | --- |

@@ -17,7 +17,7 @@ from custom_components.earth_universe import sun
 from custom_components.earth_universe.const import DOMAIN
 from custom_components.earth_universe.sky import Sky
 
-NOW = "2026-12-27 15:30:00+00:00"
+NOW = os.environ.get("CARD_NOW", "2026-12-27 15:30:00+00:00")
 
 
 @pytest.fixture
