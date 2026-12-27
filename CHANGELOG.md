@@ -2,7 +2,7 @@
 
 ## 0.4.2
 
-- Clouds are plural: "Some clouds tonight".
+- Wording: "Some clouds tonight" and "26% cloud cover".
 
 ## 0.4.1
 

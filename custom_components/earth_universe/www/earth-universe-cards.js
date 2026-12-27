@@ -620,7 +620,7 @@ class SkyCard extends EarthCard {
       g += `<text x="${tl - 6}" y="${y + 13.5}" text-anchor="end">Clouds</text>`;
       for (const [t, cover] of d.clouds) {
         const [a, b] = [clamp(tx(t - 1800), tl, tr), clamp(tx(t + 1800), tl, tr)];
-        if (b > a) g += `<rect x="${a.toFixed(1)}" y="${y + 3}" width="${(b - a).toFixed(1)}" height="13" fill="var(--primary-text-color)" opacity="${(cover / 100 * 0.6).toFixed(2)}" shape-rendering="crispEdges"><title>${html(`${this._clock(t)}: ${Math.round(cover)}% clouds`)}</title></rect>`;
+        if (b > a) g += `<rect x="${a.toFixed(1)}" y="${y + 3}" width="${(b - a).toFixed(1)}" height="13" fill="var(--primary-text-color)" opacity="${(cover / 100 * 0.6).toFixed(2)}" shape-rendering="crispEdges"><title>${html(`${this._clock(t)}: ${Math.round(cover)}% cloud cover`)}</title></rect>`;
       }
     }
     const every = (end - d.start) / HOUR > 13 || W < 360 ? 3 : 2;
@@ -632,7 +632,7 @@ class SkyCard extends EarthCard {
     g += `<line class="cursor" x1="${tx(at)}" x2="${tx(at)}" y1="${rt - 3}" y2="${rb}"/>`;
     const list = up.filter((b) => b.alt > 5).map((b) => b.name);
     const cloudAt = d.clouds.find(([t]) => Math.abs(t - at) <= 1800);
-    const tip = `${this._clock(at)}: ${list.length ? `${list.join(', ')} up` : 'no planets up'}${cloudAt ? `, ${Math.round(cloudAt[1])}% clouds` : ''}`;
+    const tip = `${this._clock(at)}: ${list.length ? `${list.join(', ')} up` : 'no planets up'}${cloudAt ? `, ${Math.round(cloudAt[1])}% cloud cover` : ''}`;
 
     const m = d.moon;
     const dayDate = this._format({ month: 'short', day: 'numeric' });
@@ -643,7 +643,7 @@ class SkyCard extends EarthCard {
       <div class="label">Rises ${html(this._clock(m.rise))}, sets ${html(this._clock(m.set))}. ${m.next_full < m.next_new ? `Full ${html(dayDate(m.next_full))}, new ${html(dayDate(m.next_new))}` : `New ${html(dayDate(m.next_new))}, full ${html(dayDate(m.next_full))}`}</div></div><button data-act="month" aria-pressed="${this._open === 'month'}" style="margin-left:auto">Month</button></div>${this._open === 'month' ? this._month(d, W, now) : ''}`;
     const far = this._format({ month: 'short', day: 'numeric', year: 'numeric' });
     const wanted = Number(this._config.events ?? 6);
-    const events = d.events.slice(0, wanted).map((e) => `<li><ha-icon icon="${EVENT_ICONS[e.kind] || 'mdi:star'}"></ha-icon><div><b>${html(e.title)}</b><div class="label">${html(e.detail)}${e.cloud != null ? `. Forecast: ${Math.round(e.cloud)}% clouds` : ''}</div></div>
+    const events = d.events.slice(0, wanted).map((e) => `<li><ha-icon icon="${EVENT_ICONS[e.kind] || 'mdi:star'}"></ha-icon><div><b>${html(e.title)}</b><div class="label">${html(e.detail)}${e.cloud != null ? `. Forecast: ${Math.round(e.cloud)}% cloud cover` : ''}</div></div>
       <div class="when">${html(e.time - now > 300 * DAY ? far(e.time) : `${this._format({ weekday: 'short' })(e.time)} ${dayDate(e.time)}`)}<div class="label">${html(this._clock(e.time))}</div></div></li>`).join('');
     const eclipses = d.events.filter((e, i) => i >= wanted && /eclipse/.test(e.kind));
     const nextEclipse = eclipses.length ? `<div class="note">Next eclipse seen from here: ${html(eclipses[0].title.toLowerCase())}, ${html(far(eclipses[0].time))}.</div>` : '';
