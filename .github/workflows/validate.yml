@@ -43,6 +43,7 @@ jobs:
               print(next(r for r in json.load(f)["requirements"] if r.startswith("habluetooth")))
           PY
           )"
+      - run: pip install "$(jq -r .requirements[0] custom_components/earth_universe/manifest.json)"
       - run: CARD_DATA=dev python -m pytest
       - run: playwright install --with-deps chromium
       - run: python dev/check.py
