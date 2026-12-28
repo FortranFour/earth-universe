@@ -533,11 +533,17 @@ class SkyCard extends EarthCard {
   // ---- Which way it faces: by hand, by the phone's compass, or where the planets cross ----
   connectedCallback() {
     super.connectedCallback();
-    if (recall('compass') !== 'off') this._startCompass(false);
+    // Turned off by its button: it stays off, and the button stays to turn it on again.
+    if (recall('compass') === 'off') this._follow = this._mayFollow() ? 'off' : 'none';
+    else this._startCompass(false);
+    // A phone that was asleep or showing something else may not have been sending yet.
+    this._awake = () => { if (!document.hidden && ['wait', 'lost'].includes(this._follow)) this._startCompass(false); };
+    document.addEventListener('visibilitychange', this._awake);
   }
 
   disconnectedCallback() {
     super.disconnectedCallback();
+    document.removeEventListener('visibilitychange', this._awake);
     this._stopCompass();
   }
 
@@ -589,23 +595,32 @@ class SkyCard extends EarthCard {
     this._startCompass(true);
   }
 
-  _canFollow() { return ['on', 'off', 'ask'].includes(this._follow); }
+  _mayFollow() { return this._config?.compass !== false && touching() && window.isSecureContext && 'DeviceOrientationEvent' in window; }
+
+  // Surely has a compass: an iPhone, which has to be asked, or one that has followed before.
+  _hasCompass() { return typeof window.DeviceOrientationEvent?.requestPermission === 'function' || recall('has-compass') === 'yes'; }
+
+  _canFollow() { return this._mayFollow() && (['on', 'off', 'ask', 'lost', 'denied'].includes(this._follow) || (this._follow === 'wait' && this._hasCompass())); }
 
   _compassWords() {
     if (this._follow === 'on') return 'Following your phone.';
     if (this._follow === 'ask') return 'Tap the sky to follow your phone’s compass, or drag it to turn.';
+    if (this._follow === 'lost') return 'Nothing from your phone’s compass yet. Tap Compass to try again, or drag the sky to turn it.';
+    if (this._follow === 'denied') return 'Your phone did not allow its compass. To be asked again, close this page or app fully, open it and tap the sky.';
     const phone = touching() && Math.min(window.screen.width, window.screen.height) < 500;
     return `Drag the sky or the dial to turn.${phone && !window.isSecureContext && this._config.compass !== false ? ' Your phone’s compass needs an https address.' : ''}`;
   }
 
   async _startCompass(tapped) {
     this._stopCompass();
-    if (this._config?.compass === false || !touching() || !window.isSecureContext || !('DeviceOrientationEvent' in window)) { this._follow = 'none'; return; }
+    if (!this._mayFollow()) { this._follow = 'none'; return; }
+    const started = this._started = {};
     // An iPhone lets a page ask only when it is tapped.
     if (typeof window.DeviceOrientationEvent.requestPermission === 'function') {
       let answer = 'later';
       try { answer = await window.DeviceOrientationEvent.requestPermission(); } catch { /* Not without a tap. */ }
-      if (answer !== 'granted') { this._follow = tapped && answer === 'denied' ? 'none' : 'ask'; this._draw(); return; }
+      if (this._started !== started || !this.isConnected) return;
+      if (answer !== 'granted') { this._follow = tapped && answer === 'denied' ? 'denied' : 'ask'; this._draw(); return; }
     }
     if (!this.isConnected) return;
     const kind = 'ondeviceorientationabsolute' in window ? 'deviceorientationabsolute' : 'deviceorientation';
@@ -613,17 +628,19 @@ class SkyCard extends EarthCard {
     window.addEventListener(kind, turn);
     this._quiet = () => window.removeEventListener(kind, turn);
     this._follow = 'wait';
-    // Many tablets have no compass: then there is nothing to follow.
-    this._patience = setTimeout(() => { if (this._follow === 'wait') { this._stopCompass(); this._follow = 'none'; this._draw(); } }, 4000);
+    // Many tablets have no compass: then there is nothing to follow, and no button. A phone
+    // that has one can be slow to send. Either way it is still listened for.
+    this._patience = setTimeout(() => { if (this._follow === 'wait') { this._follow = this._hasCompass() ? 'lost' : 'none'; this._draw(); } }, 4000);
   }
 
   _stopCompass() {
     clearTimeout(this._patience);
+    this._started = null;
     this._quiet?.();
     this._quiet = null;
     this._soft = null;
     this._level = null;
-    if (this._follow === 'on' || this._follow === 'wait') this._follow = 'off';
+    if (['on', 'wait', 'lost'].includes(this._follow)) this._follow = 'off';
   }
 
   _sensed(event) {
@@ -636,6 +653,7 @@ class SkyCard extends EarthCard {
     const heading = (Math.atan2(...this._soft) / RAD + 360) % 360;
     const first = this._follow !== 'on';
     this._follow = 'on';
+    if (first) remember('has-compass', 'yes');
     const moved = this._heading == null ? 360 : Math.abs(((heading - this._heading + 540) % 360) - 180);
     const box = this.getBoundingClientRect();
     if (!first && (moved < 0.7 || Date.now() - (this._drawn || 0) < 80 || box.bottom < 0 || box.top > window.innerHeight)) return;
@@ -984,12 +1002,12 @@ class SunCard extends EarthCard {
     return `<div class="facts snug"><div><div class="label">UV now${d.cloud != null ? ' (clouds)' : ''}</div><div class="value">${uv.toFixed(1)} ${band(uv).toLowerCase()}</div></div>
       <div><div class="label">Clear-sky peak</div><div class="value">${d.uv_peak.toFixed(1)} ${band(d.uv_peak).toLowerCase()}</div></div>
       <div><div class="label">Sunburn in about</div><div class="value">${burn == null ? 'Not today' : burn > 240 * 60 ? 'over 4 h' : `${Math.round(burn / 60)} min`}</div></div></div>
+      <div class="note" style="margin-bottom:10px">Sunburn time is a rough estimate for unprotected skin of type ${d.skin}. Water, sand and snow make it shorter.</div>
       <svg data-drag="uv" viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="UV index through the day">${s}</svg>
       ${clouds ? '<div class="legend"><span><i style="background:#d28e05"></i>Clear sky</span><span><i style="background:#257de0"></i>With forecast clouds</span></div>' : ''}<div class="tip">${html(tip)}</div>
       <h3>Daylight: ${html(this._clock(q.sunrise))} to ${html(this._clock(q.sunset))}${q.length ? `, ${long(q.length)}` : ''}</h3>
       <div class="note" style="margin:0 4px 6px">${html([q.civil_start && q.civil_end ? `First light ${this._clock(q.civil_start)}, last light ${this._clock(q.civil_end)}` : '', `Sun highest ${this._clock(q.noon)}`, q.change == null ? '' : Math.abs(q.change) < 30 ? 'Same length as yesterday' : `${Math.round(Math.abs(q.change) / 60)} min ${q.change > 0 ? 'longer' : 'shorter'} than yesterday`].filter(Boolean).join('. '))}.</div>
-      <svg data-drag="year" viewBox="0 0 ${W} ${YH}" height="${YH}" role="img" aria-label="Sunrise and sunset through the year">${g}</svg><div class="legend"><span><i style="background:#f2c14e"></i>Sun up</span><span><i style="background:#b58b8b"></i>Bright twilight</span><span><i style="background:#4d6d94"></i>Faint twilight</span><span><i style="background:#1d3a5c"></i>Dark</span></div><div class="tip">${html(yearTip)}</div>
-      <div class="note">Sunburn time is a rough estimate for unprotected skin of type ${d.skin}. Water, sand and snow make it shorter.</div>`;
+      <svg data-drag="year" viewBox="0 0 ${W} ${YH}" height="${YH}" role="img" aria-label="Sunrise and sunset through the year">${g}</svg><div class="legend"><span><i style="background:#f2c14e"></i>Sun up</span><span><i style="background:#b58b8b"></i>Bright twilight</span><span><i style="background:#4d6d94"></i>Faint twilight</span><span><i style="background:#1d3a5c"></i>Dark</span></div><div class="tip">${html(yearTip)}</div>`;
   }
 
   getCardSize() { return 9; }

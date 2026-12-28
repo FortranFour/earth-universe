@@ -98,6 +98,14 @@ with sync_playwright() as p:
             finger.send("Input.dispatchTouchEvent", {"type": "touchMove" if i else "touchStart", "touchPoints": at})
         finger.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
 
+    sun = page.context.new_page()
+    sun.goto(f"http://127.0.0.1:{server.server_port}/dev/harness.html")
+    sun.evaluate("make(['earth-universe-sun-card'],false,370)")
+    sun.wait_for_timeout(400)
+    check("sun: the sunburn note is under the sunburn time", sun.evaluate("(()=>{const n=page.children[0].shadowRoot.querySelectorAll('.note');return [[...n].filter((e)=>e.textContent.startsWith('Sunburn')).length,n[0].previousElementSibling.classList.contains('facts'),n[0].textContent.startsWith('Sunburn')]})()"), [1, True, True])
+    if OUT:
+        sun.screenshot(path=f"{OUT}/sun.png", full_page=True)
+    sun.close()
     check("phone: no summary unless asked for", page.evaluate("page.children[0].shadowRoot.querySelector('.summary')"), None)
     # The phone's compass, on the night sky. This browser only pretends to have one.
     sky = page.context.new_page()
@@ -145,6 +153,44 @@ with sync_playwright() as p:
                 sky.evaluate(apple, args)
                 sky.wait_for_timeout(120)
     check("iPhone: upright", sky.evaluate(now), close(251))
+    # The button is there for as long as the phone has a compass.
+    button = "page.children[0].shadowRoot.querySelector('button[data-act=compass]')"
+    pressed = f"{button}?.getAttribute('aria-pressed') ?? null"
+    words = "page.children[0].shadowRoot.querySelector('.compass').textContent"
+    again = "make(['earth-universe-sky-card'], false, 370)"
+    check("iPhone: button while following", sky.evaluate(pressed), "true")
+    sky.evaluate(f"{button}.click()")
+    check("iPhone: button after turning it off", sky.evaluate(pressed), "false")
+    sky.evaluate(again)
+    sky.wait_for_timeout(400)
+    check("iPhone: button when opened again, turned off", sky.evaluate(pressed), "false")
+    sky.evaluate(f"{button}.click()")
+    sky.wait_for_timeout(200)
+    for kind in ("deviceorientation", "deviceorientationabsolute"):
+        sky.evaluate(apple, [kind, 77, 5, 200])
+    check("iPhone: turned on again", sky.evaluate(pressed), "true")
+    sky.evaluate(again)
+    sky.wait_for_timeout(4600)
+    check("iPhone: button when nothing comes at first", [sky.evaluate(pressed), "Tap Compass" in sky.evaluate(words)], ["false", True])
+    for kind in ("deviceorientation", "deviceorientationabsolute"):
+        sky.evaluate(apple, [kind, 77, 5, 200])
+    check("iPhone: follows when it comes late", sky.evaluate(pressed), "true")
+    sky.evaluate("DeviceOrientationEvent.requestPermission = async () => 'denied'")
+    sky.evaluate(again)
+    sky.wait_for_timeout(300)
+    sky.evaluate(f"{button}.click()")
+    sky.wait_for_timeout(200)
+    check("iPhone: says when it was not allowed", [sky.evaluate(pressed), "did not allow" in sky.evaluate(words)], ["false", True])
+    sky.evaluate("localStorage.clear(); delete DeviceOrientationEvent.requestPermission; " + again)
+    sky.wait_for_timeout(4600)
+    check("tablet without a compass: no button", sky.evaluate(pressed), None)
+    # As it was: an iPhone, following.
+    sky.evaluate("DeviceOrientationEvent.requestPermission = async () => 'granted'; " + again)
+    sky.wait_for_timeout(300)
+    for kind in ("deviceorientation", "deviceorientationabsolute"):
+        for _ in range(4):
+            sky.evaluate(apple, [kind, 77, 5, 200])
+            sky.wait_for_timeout(120)
     # Turning by hand lets go of the compass.
     dial = sky.evaluate("(()=>{const b=page.children[0].shadowRoot.querySelector('[data-drag=dial]').getBoundingClientRect();return [b.x+b.width/2,b.y+b.height/2,b.width/2]})()")
     before = sky.evaluate(now)

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.1
+
+- The Compass button no longer disappears on a phone that has a compass: not after it was turned off and the page opened again, and not when the phone is slow to send its first reading. The card says when nothing has come yet or the phone did not allow it.
+- On the Sun card, the note about sunburn time is right under the time it explains.
+
 ## 0.6.0
 
 - The night sky can face any way. Drag the sky or turn the compass dial under it, or tap a side of the dial.
