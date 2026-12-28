@@ -14,7 +14,7 @@ By day in a light theme, with the optional summary at the top of each card:
 | --- | --- |
 | **Tides** | The tide curve, highs and lows, from 6,125 stations in 127 countries. The closest one within 100 km is chosen for you. Also the week ahead, and very low tides in daylight, for tide pools. |
 | **Tidal currents** | When the water runs in, turns and runs out, and how fast, from 2,561 stations in US waters. The closest one within 25 km is chosen for you. |
-| **Night sky** | Where the Moon and planets are tonight and when they are up; meteor showers, eclipses and close pairings seen from your home; a calendar of them all; five weeks of the Moon. |
+| **Night sky** | Where the Moon and planets are tonight and when they are up; the stars, with the constellations when you touch it; meteor showers, eclipses and close pairings seen from your home; a calendar of them all; five weeks of the Moon. |
 | **Sunlight** | The UV index and solar power under a clear sky, twilight, golden hour, and daylight through the year. |
 | **Solar panels** | What your panels will make today and tomorrow, for the Energy dashboard and as sensors. Choose their energy meter; nothing else to fill in. |
 | **Time to sunburn** | A slider over the six skin types of the Fitzpatrick scale, and how long each can be in today's sun. Drag the start time to see how much the hour matters. |
@@ -35,7 +35,7 @@ summary: true                           # the main points in words, at the top; 
 
 All of this is in the card editor too. The summary is tinted with your theme's primary color.
 
-The sky card also takes `events`, how many coming events to list (6), and `compass`, whether it follows the phone's compass (`true`).
+The sky card also takes `events`, how many coming events to list (6), `compass`, whether it follows the phone's compass (`true`), and `constellations`, whether their lines and names are drawn when you touch the sky (`touch`), `always` or `never`.
 
 **Which way the sky faces:** drag it sideways, or turn the dial under it. On a phone it turns with you as you do, held flat or up against the sky. Phones only allow that on an https address, and an iPhone first asks, when you tap the sky. A phone's compass can be several degrees off, more so near metal.
 
@@ -68,6 +68,8 @@ The Sun and Moon set the rhythm of the tide, but the shape of the coast and the 
 
 From the [Neaps tide database](https://github.com/openwatersio/tide-database), which gathers NOAA, the Canadian Hydrographic Service, Kartverket and TICON-4. Most is free to use for anything; 282 stations, mostly in Europe, are for non-commercial use, and the card says so. See [the licences](custom_components/earth_universe/data/LICENSES.md).
 
+The stars and constellation lines are from [d3-celestial](https://github.com/ofrohn/d3-celestial) by Olaf Frohn, BSD 3-Clause.
+
 ## Licence
 
-MIT. The tide data has its own licences, above.
+MIT. The tide data, stars and constellation lines have their own licences, above.

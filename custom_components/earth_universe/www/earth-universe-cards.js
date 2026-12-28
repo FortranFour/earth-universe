@@ -52,6 +52,13 @@ const STYLE = `
   .halo { paint-order: stroke; stroke: var(--card-background-color, #fff); stroke-width: 3px; stroke-linejoin: round; }
   .night text { fill: #b9c7d8; }
   .night text.strong { fill: #fff; paint-order: stroke; stroke: #0b1a2e; stroke-width: 3px; }
+  .stars { fill: none; stroke: #fff; stroke-linecap: round; }
+  .shapes path { fill: none; stroke: #9db8d6; stroke-width: 0.75; opacity: 0.55; }
+  .night .shapes text { font-size: 10px; font-weight: 300; letter-spacing: 0.3px; fill: #a9c0da; paint-order: stroke; stroke: #14294a; stroke-width: 2px; }
+  .night .shapes text.star { font-size: 9px; font-weight: 400; letter-spacing: 0; fill: #f0dfb4; }
+  .shapes.shown { animation: appear 0.4s ease-out; }
+  @keyframes appear { from { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .shapes.shown { animation: none; } }
   .compass { display: flex; gap: 12px; align-items: center; margin: 8px 4px 2px; }
   .compass svg { width: 72px; height: 72px; flex: none; touch-action: none; cursor: grab; border-radius: 50%; }
   .compass button { margin-left: auto; }
@@ -84,12 +91,15 @@ const STYLE = `
 `;
 
 const COMPASS = { name: 'compass', default: true, selector: { boolean: {} } };
+const SHAPES = { name: 'constellations', default: 'touch', selector: { select: { mode: 'dropdown', options: [{ value: 'touch', label: 'When the sky is touched' }, { value: 'always', label: 'Always' }, { value: 'never', label: 'Never' }] } } };
 const PLACE = { name: 'place', selector: { config_entry: { integration: 'earth_universe' } } };
 const SUMMARY = { name: 'summary', selector: { boolean: {} } };
-const LABELS = { title: 'Title (leave empty for none)', summary: 'Summary at the top', place: 'Place (home if empty)', events: 'How many coming events', compass: 'Turn the sky with the phone’s compass' };
+const LABELS = { constellations: 'Constellations', title: 'Title (leave empty for none)', summary: 'Summary at the top', place: 'Place (home if empty)', events: 'How many coming events', compass: 'Turn the sky with the phone’s compass' };
 const computeLabel = (s) => LABELS[s.name] || s.name;
 
 class EarthCard extends HTMLElement {
+  static linger = 5000;
+
   setConfig(config) {
     this._config = { ...config };
     if (!this.shadowRoot) {
@@ -114,7 +124,7 @@ class EarthCard extends HTMLElement {
         if (event.type !== 'pointerleave') this._held = false;
         if (this._held) return;
         clearTimeout(this._fade);
-        if (event.pointerType !== 'mouse') this._fade = setTimeout(() => this._drag(null), 5000);
+        if (event.pointerType !== 'mouse') this._fade = setTimeout(() => this._drag(null), this.constructor.linger);
         else if (event.type === 'pointerleave') this._drag(null);
       };
       this._body.addEventListener('pointerdown', touch);
@@ -504,6 +514,117 @@ const EVENT_ICONS = {
 
 // Degrees of the horizon that fit across the picture.
 const VIEW = 200;
+
+// <sky data>
+// Packed by dev/build_sky.py from d3-celestial, (c) 2015 Olaf Frohn, BSD 3-Clause: see data/LICENSES.md.
+const STARS = [
+  '0s80kd0qq0ad1nj0ua1p908225n0zs0m511s0ly0mq0w00qg06v0950os0r2',
+  '1mr0872at0rh1fz07f0ja0tm1k10lv1wu0hn0wg0ws2ns0gt1hg08d2ea11m1p908216d0sa0t60gy',
+  '0vp0xu1ga09321b0ep0mp0qs0ms0wy12g05m0ng0oo2kd0c00ns0oh0y20bu1hu14i0ec12w24t0fg1a81640tu0ho1lk12o0yy08g21l0d20p411h1ya05t0rr0tk10i09s2da09a0dc1du0qo0k013j0mk08y0vk1760uh0350k226z0hp1mx0ev00p0x504z0yy0o90mb1pv19k2mr0c121d0sh0d710f08q10t1dd0t004215x1h00bd0xo0dv12r08i1t00we1250cw1jx1482cy10802y14r22t13b0n60ox00r15h1l30a41ut0ip1ya0fh1pe0bt1oy0d91a314m1pk0wh2io0rs21x0e601x0db1do13v1zo0km2o70wu0ux0gu2gu16f13409p2en0yh2oa0ta',
+  '0cs0q61xd0m21m60bu1ax0uo1v60jh0n70k21ep0av1f70k327h0gq1rt0md1to0qr0830uu0no0fj0p40zc1gi0ig06315s1m20u31qj0cz0kr0y81900b81gq05r2140en0ug0eo24l0gq2ah0rz1vs0ny1wd16218q0721h00ok0ne0nd1jq0er1pz0ki21y0qa0lh0nm1wv0uy1zy0t01f608n21013j1t30dj0mw0j91xm0xr01v03l1xa0h52530hy0110ta0xy0i81uj07d0ge0xw20s09k2170b50fx0vq1if0s02iw0kk08b07y2ad11k0qq0v91s005w2l308b0ch0du27z0j60v60ra1i00zm1uq0hq0go1051wa0hv2ht0ni0cz13w14u06w2mr0xg0sj0ax1g70kd2k60oy0gn0la0nl0uw14t0vk23j0gk1jl0ij22a0dv27n0sv0940yr1am11b1ry18x1yf0ef2jd0eo0fn12b0qi0gn0th0id1et0io0l41171hc0611on0zm29e0ws2cx0kx0s60vz17c10h28117t24d0et11a0qm1980kg1cf07g2e30bw0og0f211l12b1yx09g1zz0vw1ql0da1330yj13q0941zy0z80rp0d013x13b1zg17926b0hi0lg10h1pg06x0k90qy0lb0it1ys0rl22g0eq2gi0xg2qo1am1s40do1w20no24l0o72hj18n0sd07s2c80ot0v90cy1mw0hk1qx0hy2760y30fr04f02u0xm20i0i22nl0kn0lu0ki16o05i1sa15d0j309q17z07u0q60v920s09c04p0c20d00zu1f614t1zu0cz2320ma27s0hc0hp07o1ay0t90wo0i308316q0mn0oc0s90sl0zm15u2920pw1s80ck10p0qr1kp0ot0ne0rs16x07x1hz0pw2ki1570is0tf0680d00gu0si1lq0de1ri0ai2ej1672mn0s207z0x91ut0eb2250wp2en06n12b08l16y0vh27q0no16z10w03j15404v0m80x60a91ro0y80bg0py1lr0d616a0tm1xq0zt07c0km0td0h81b80y51qq1072510c92n60as0sj0fz0up0v32n717g',
+  '2bc0ug2n90vw0fm0mb14h0rq15j09t26k0ya2750j52kh0qr0is0uc0yl0rj1c80g41u20o121k0kq0i00fn0o70kw1nt0c624f1972c506n01g0ml09k0aq1ba0kv1yg0ef0we0vr11w1221on0xe1s50ew0uk0tl2cp0lk06y12k0m60n40o00is1dh0pg1fm08605y0ms0st0yf1070aa13q0dq1t70h62170850bx0wm0ec0rj16i0lj1ih05322807106h0tb0g10vp0we0eg1ym0d82o210t1d406f2e10t30i60td13v16h1tt0t923m0b32ls0p11sj0x21tb0gp1mp16u2fb08t0kc0ql10g0fr2ak0u62om0j602p1410850ap0l510f14p07m1d51282ie0kf0dy0iz22x0x42p50py0kk0pp0ou0l20wv0dp1u50q823m0ro2b40qt0ew0me0fr0vq0p51432fx1180ei0rq1pn0pi22l14t2im03j2nf0my07u0m61wa0ub2gm0zm11v0bw2290pr0n707n0oi0j70r40n127m0iz29a13e2lx1300c014k0fs10v0ie0tw0nn0oa0z506m1080c01yb08l2e70tg2hh0it2k90w30tr05f0v30wp15715d19h08m1pa0ss2er0me0db11i19h0yh1b70xq0df0gz0vy0hj1t10rw28e13u2cc1200j80gj17o08n1tk0wa2qk11y08l0pt12y0z71c51881wx0pj21n11s17l0ka1mc0da1px0300fl0710fq0y00is0tg1170841820rk18c0bk1ge04x23m0x02430j62ai18j0hp0da0o60at0qm0fp16s0d91gf18c1gq0bh1uj0tc24q0v225k0mq0420zr0jf0l20n30f61vx07a1xb03222t0zc2la0oo0ft0vt10m0c61md0cj1pg0ne1ul0gv2ax0pb00r0cc0800ue15a0w71rh0bg2oo0ch0cd0mk0su0ia12m0pm1fi0os2b60ys14d0on1be09t1kg0e00h00qp0z80nw1g20b01r00bw1t30kv1w411u1yy0xl28t0k22gp0qi01x0cx06f0bf0c913p0jb0o30w204t1aj08l1v90j92350pt04u09p0w50mc0wb0gy10k0u02fe10h08r1960rn0jn0hf12a0p00d411o10l12c07o28w0co28z0dq2ch12a2pj0jh0if0fl0ok0zw0uc0641070f61ex0af1u60fn2bm04s2lu0cz2n00vl0gq0yz2hy11p08g0j70q50n917e04e1k01482p608v11p06j1bm0rw1vm0jl07c1340jy0o40tl0up0ua0hk1pe0eh1uu1591w70b22680562dh0xh10y0ha1ep0i32780t727e0nf09o0yg0l915t10p0wy1hx09323h0pp2dr0s60020qy0hl0n41d50qs1o613d2m80p00da12t0yk03m10i0d41bf0qn1lp0tc1nw0eg1p40b82n80la0kp0ss0vs0wg1bo0k21fc0631fe0761pi0f71yz0a81nk0nb1r90ce1rw08n2ls15a03e0vs09w05z0b70p50cr0ih0sv0ln13y08i19x0jv26x1182g10k92h50uj0ni0rl1tz0u106u10k0bk12q0wn0c32560be2800e30b90dz0tj0kn1010d11560ku1860341d607z1t906k27z0eh2o10ae0b40630hv12h0pa0ro1eh0re2b50de2f20hk2lv0cw0ml0mu0r50um1ud0kc2eo0i02n202g2qq0qm0er0sm0fu0vo1020qk1el0701sv0xp1ul0wg2ip0w62kv0zj0u30ov20k0zb2qr11d0pf0vh0vc0xt1v30lt20t0ia02f16j0g00ez2ky0mw1nc0m41nk11s1xc0f72ks14w2mm0hj1lq0fe2690uq0n30qo0x70im17q0z61x410s2n00sf2no0g00ep15o0ik0v81xo1bs2df16j2hi06w0bz0zo0fu0ik0wx0bm1v90er1wo0jv24f18u26e0np26t07r26v0z92el0xk2gs0zz2oy0nd01i0710wb0x01j30wp1lh0fs1mk0pe1vc11h1xz03g27r0eq2il15d2iu12q0541d00aa0bs0bi0l71fe02x1gg10g1wz0fc21u0lf2p20mj05c05x0ha1300j90ru0jd10h0lk0ml0z210z1hu0dt1o91a02iq16104y12607f0rl0dy0d20ey0j10hu0aq0kn17g11i0s921j0e92370v02k017004h0r90bk0ru0hv0ri0jg0si0jq0ve1is0b31ry0bo28x0cl2eo0ti2pw0qt0im0vd14d1bk17n0gc20v0gp2cb14r2h60kd2kg0y92of0cy0f60p50ma0ld18h09i1dm0fj1ti1al1wy0kd2k80l72lz0g22ql1120460gw0ae0re0fs0vu0fy0el0ik0u00p511r10g0px19n0vu1ci0oq1de0781gc0kg1nw09b2co0lk10708d1ok01q1sa0zd1vb0j72e40oq0f712f0jk0jk0n70u60q70x710n0l713u0vc1eb07d1iz0tu1lw0ft1q20cv20e0lf0v80rh1ht0bd1oa0cd2010hm23t07b24g0z102o0yf02s0x705214d0ny06r0rb0ii0yp03g12p08z1450b91ml0cb1ta0d520s0q52670zg26d0u22ip0tv2lt12b0df0ui0kb0rh0rh0aa0t61580xw05x10t0ql1fz0wt1rv0gl20f1d224t07x28e0zm2ir0fv02a07k03409309c0ri0es12d0h40v60kg0ni0lv0lf0ox0f70t00k90y10o51mw0dj29u0oo0090ne0q80f80uk0i219y0d823p0us2bg0f81iz0nf2bw1am2pr0jb2q80ej07z0c60g51780nd0rn0oq0un0qr0qa0xm0pm16c0rq1qt0pk1yj0rt20f0j52a20u12a40tv2h10a70430vk0wl0hs0y20jn27606c2jo09s0si0a30u30xe1o20e02120w922z0xe2gu0yq2og1a02p70mi2p90g00pn0t40rq0jx0u60cl0u90ho0ye0ds1a40uk1py0h71tu0r12380pd2le13k2pp0vk0ft0lo0hu0mw0kt13y2870zw2bn0hc2d30xz2eg0t82er0nn0140js03i0r50hv08k0jk0de0qk15e0vm0is0y70dz0yp0es1or0ay2990vv0750qk0bu0g10ls0lq0py0sy1050pw11l0di18808z18v02l1b30ny1x10j128719e29n0r20aj17r0ge0o70lv0pt12913b1ar0im1eo0aw1wp0bs2nf0fx0bk0jw0e10x40ku0pi0r10fy0re0r10xa0bb11v04t13c0w914213f1di0cf1ou0x81qf0nr2gm0rt2k80e203812g0gr07r0im0td0sg0po16c0ov1sa08i1wh0jf2o80q42of0ig08n18r0j30gr0s60so0u40c00ww0e716b0yr1p90tj29r12z2g40i32io0x12qv0pj2qx0l000406u0no0q50oc09e10n09717709e1da0ul1lk0tt2cj0wr2ga0lw2hm0iz2kd0fw2kq1032ml11c',
+];
+const CONSTELLATIONS = [
+  'Andromeda|00b110|08q10t04z0yy02u0xm00p0x5 0430vk03e0vs02s0x702u0xm02o0yf2ql1122o210t 2ql1122qr11d2qk11y 04z0yy0420zr03l10g04y12606y12k 2qr11d2r511y',
+  'Aquila|28y0r9|2ah0rz2at0rh2b40qt2c80ot2ax0pb2920pw27n0sv2at0rh2920pw27q0no',
+  'Aries|0bs0v5|0bx0wm08y0vk0830uu0800ue',
+  'Auriga|0n20za|0p411h0m511s0lg10h0kr0y80ms0wy0p40zc0p411h0p51430m511s0l41170l510f',
+  'Bootes|1q60yp|1lk0tt1m20u31nj0ua1on0xe1on0zm1qq1071ro0y81pk0wh1nj0ua1pa0ss 1on0zm1nk11s1nc13c1o613d1nk11s',
+  'Canis Maior|0r60hs|0qo0k00s80kd0th0id0tu0ho0td0h80t60gy0qi0gn 0ux0gu0tu0ho 0s80kd0t00k90tj0kn0sv0ln0t00k9',
+  'Carina|14206n|0rp0d00qq0ad12g05m16o05i18q07217z07u16x07x12r08i0yy08g0x60a90y20bu10i09s12r08i 18q0721ad07m1aj07r1at0871aj08l19h08m17z07u',
+  'Cassiopeia|2qg14h|08316q06315s04215x02y14r00r15h',
+  'Centaurus|1jj0du|1be09t1ep0av1g20b01h00bd1l30a41m60bu1lr0d61lq0de1mx0ev1oy0d91ql0da 1lq0de1jq0er 1p90821l30a41mr087 1g20b01ex0af1c508g',
+  'Cetus|0810nn|0bg0py0ay0ql0ae0re0bk0ru0cl0ri0cs0q60bg0py0b70p509s0o807u0m607c0km0350k201g0ml04v0m805y0ms07u0m6',
+  'Cygnus|2dh12x|2gi0xg2en0yh2cy1082ad11k29a13e28e13u 2ea11m2cy1082b60ys29e0ws',
+  'Eridanus|0eo0k1|0lh0nm0jy0o40jb0o30hl0n40gn0la0ft0lo0fm0mb0ew0me0cd0mk0bi0l70bk0jw0cr0ih0dy0iz0ey0j10fu0ik0j80gj0if0fl0i00fn0g00ez0f50du0dy0d20ch0du0b90dz0aa0bs09k0aq0850ap06v095',
+  'Gemini|0tx0vi|0q60v90qq0v90s60vz0u30xe0vp0xu0wg0ws0vs0wg0up0v30tl0up0rr0tk0s90sl 0up0v30uk0tl',
+  'Leo|18a0t4|16d0sa16a0tm1760uh1ax0uo1dd0t01ay0t916d0sa 1760uh16y0vh15a0w714t0vk',
+  'Orion|0ng0sm|0pn0t40oq0un0pe0ul0py0sy0pa0ro0os0r20mp0qs0kl0ru 0ku0pi0kk0pp0kc0ql0k90qy0kb0rh0kl0ru0kp0ss0la0ta0ln0tc 0ly0mq0mn0oc0n60ox0mp0qs0ne0rs0os0r20ns0oh0o90mb 0ns0oh0ng0oo0n60ox',
+  'Pegasus|2l10ti|2kg0y92mr0xg2o70wu00p0x50110ta2oa0ta2n00sf2mn0s22kh0qr2io0rs 2oa0ta2o70wu2n90vw2n00vl2k90w32ip0w6',
+  'Perseus|0ih11j|0fq0y00ge0xw0gq0yz0go1050fs10v0fn12b0f712f0ec12w0cz13w0c014k0c913p0da12t0db11i0d710f0df1010d00zu0ck1020cm10g0d710f 0ha1300hv12h0hf12a0fn12b 0da12t0bk12q07c134',
+  'Sagittarius|29e0fl|24d0et24t0fg24l0gq2530hy2430j6 28w0co28z0dq27h0gq26b0hi2530hy 2b50de2bg0f82b60hq29u0i42920i828d0i026z0hp26b0hi24l0gq23j0gk24t0fg27h0gq27s0hc26z0hp27m0iz27z0j628i0jr28t0k228t0kl 27m0iz2750j526w0ip26z0hp',
+  'Scorpius|1xb0ef|1uq0hq1ut0ip1v60jh 1ut0ip1wa0hv1wu0hn1xa0h51ya0fh1yf0ef1ym0d81zu0cz21l0d222a0dv21x0e621b0ep',
+  'Taurus|0f40t7|0nl0uw0ja0tm0is0tf0i60td0ie0tw0is0uc0ms0wy 0i60td0gu0si0ei0rq0h00qp 0ei0rq0ec0rj0f60p5',
+  'Ursa Maior|19y12a|1f614t1a81641a314m1do13v1f614t1hu14i1jx1481lk12o 1do13v1d51281b80y51b70xq 1d51281am11b17c10h 1am11b16z10w 1a816413v16h0zm15u15715d1a314m 1a314m15913z13x13b11l12b 11w12213x13b',
+  'Virgo|1jj0nu|1d50qs1dh0pg1fi0os1h00ok1iz0nf1k10lv1nk0nb1pg0ne 1if0s01hz0pw1h00ok 1iz0nf1kp0ot1mk0pe1pn0pi',
+  'Aquarius|2lv0no|2er0me2f40mj2ht0ni2k60oy2la0oo2ls0p12m80p02nf0my2p70mi2om0j6 2ht0ni2k80l7 2k60oy2ky0mw 2ls0p12lj0pf 2pj0jh2p70mi2qu0k4',
+  'Camelopardalis|0nl190|0kt13y0l915t0kn17g0g818u0g51780ep15o 0kn17g0qj1890th1ad',
+  'Cancer|0zr0wh|11i0s910k0u010h0uy10p0wz 10k0u00yl0rj',
+  'Canes Venatici|1hg10w|1i00zm1gg10g',
+  'Canis Minor|0uj0qd|0w00qg0v60ra',
+  'Capricornus|2fm0ix|2co0lk2cx0kx2dg0k32eo0i02f20hk2hh0it2iw0kk2ie0kf2h60kd2g10k92co0lk',
+  'Cepheus|2lt18s|2df16j2ej1672gu16f2il15d2ks14w2ki1572ls15a2n717g2qo1am2hj18n2gu16f 2hj18n2n717g',
+  'Corona Borealis|1uc0xv|1sv0xp1sj0x21t00we1tk0wa1u10w81ul0wg1uv0xa',
+  'Crux|1hw07q|1hg08d1f608n 1fz07f1ga093',
+  'Draco|22l16s|22l14t22t13b21013j21414c22l14t28117t24f18u1zg1791wd1621uu1591sa15d1mp16u1gf18c1c5188 24f18u24f197 28117t2ai18j',
+  'Hercules|1yi0yq|1wa0ub1wv0uy1xm0xr1xq0zt1x410s1w411u1vc11h1u810s 1xm0xr1yy0xl 1xq0zt1zy0z8 22t0zc20k0zb1zy0z81yy0xl1zz0vw2250wp22x0x423m0x0 1zy0t01wv0uy',
+  'Hydra|15s0iv|10p0qr10t0ql10g0px1050pw1020qk10p0qr11a0qm12m0pm14d0on13j0mk1560ku16i0lj17l0ka1980kg1c80g41dm0fj1jl0ij1mw0hk1py0h7',
+  'Libra|1sa0hr|1qx0hy1pz0ki1rt0md1t30kv1t70h61tb0gp 1pz0ki1t30kv',
+  'Lyra|25l0xc|2670zg26510025n0zs2670zg26v0z92760y326k0ya2670zg',
+  'Monoceros|0vz0nb|0w50mc0y10o50u30ov0r40n10q50n9 0u30ov0sg0po0qr0qa0re0r10rz0rr',
+  'Ophiuchus|1zs0pu|2320ma2290pr21y0qa21d0sh1ys0rl1wx0pj1vs0ny1w20no1xd0m21zo0km 1ys0rl1xd0m21wy0kd1wo0jv1wh0jf1wk0ih 21y0qa1zo0km20i0i220v0gp',
+  'Pavo|2ap07t|2da09a2en06n2c506n26t07r24t07x23t07b2280712680562bm04s2en06n2hi06w',
+  'Phoenix|04o0d4|01x0db04p0c20680d006f0bf04u09p04p0c200r0cc01x0db',
+  'Pisces|05j0t8|0580vv0530xe05n0wm0580vv0530uw06h0tb07f0rl08l0pt0800px0750qk06d0qr0580r504h0r903i0r50020qy2qq0qm2pw0qt2pd0qj2p50py2pt0pe2qv0pj2r60q12qq0qm 2p50py2o80q4',
+  'Piscis Austrinus|2km0gz|2mm0hj2ns0gt2no0g02nf0fx2lz0g22kd0fw2ir0fv2iy0gg2kd0fw2mm0hj',
+  'Puppis|0uw0c7|0rp0d00ug0eo0vp0h40vy0hj0wo0i30x70im0xy0i80xo0dv0y20bu 0wo0i30wl0hs0wb0gy0vp0h4',
+  'Triangulum Australe|1uv068|1ya05t1uj07d1s005w1ya05t',
+  'Ursa Minor|1qy17v|1ti1al1vu1a11ry18x1pv19k1ti1al1xo1bs20f1d20dc1du',
+  'Vela|13v0c7|10i09s13409p15j09t1900b816s0d913q0dq1250cw0y20bu',
+  'Antlia|17f0ey|13m0ez17n0gc19p0en',
+  'Apus|1ux04f|1px0301we0341xz03g1xb032',
+  'Ara|1zu09g|20s09c2170851yb08l1yx09g1yz0a82170b520s09k',
+  'Caelum|0kh0dc|0iv0cj0jk0de0jo0ep0l80f6',
+  'Chamaeleon|1go02g|0yk03m18603418u02m1fe02x1e3038186034',
+  'Circinus|1ol06d|1rw08n1pg06x1sa08i',
+  'Columba|0nt0e6|0qm0fp0og0f20no0fj0n30f6 0og0f20p00d4',
+  'Coma Berenices|1hv0vm|1iz0tu1j30wp1fz0wt',
+  'Corona Australis|26h0dw|2780ep27r0eq27z0eh2800e327w0ds27j0dc26l0cy25h0d9',
+  'Corvus|1fs0jj|1ep0i31et0io1f70k31g70kd1gi0ig1et0io',
+  'Crater|1cn0ks|1ci0m81bn0ly1ba0kv19x0jv1ar0im1bk0jr1bo0k21d20jv1du0k7 1ba0kv1bo0k2',
+  'Delphinus|2dy0qp|2dr0s62e10t32e70tg2eo0ti2eg0t82e10t3',
+  'Dorado|0la078|0hu0aq0j309q0n707n0ny06r0om07h0n707n0l90920j309q',
+  'Equuleus|2h20s8|2gp0qi2gm0rt2gb0rv',
+  'Fornax|0bc0h9|0df0gz0bu0g108r0gw',
+  'Grus|2n40dj|2o10ae2n60as2mr0c12lv0cw2kd0c02mr0c1 2lu0cz2kw0dk2k80e22jd0eo',
+  'Horologium|0e80al|0hp0da0bd0ax0b00ag0b809w0ct08g0cg078',
+  'Hydrus|09m051|01v03l0fr04f0b406309w05z08106908b07y',
+  'Indus|2gh09m|2e30bw2ek0am2fb08t2jo09s2h10a72e30bw',
+  'Lacerta|2n3124|2le13k2lx1302lt12b2l811z2lv1112ml11c2lt12b2lg12s2le13k 2lv1112kq1032kv0zj',
+  'Leo Minor|17v0xa|16b0yr17l0yc19h0yh17q0z616b0yr1400z3',
+  'Lepus|0oo0i2|0pj0kv0ou0l20o70kw0n70k20lu0ki0lb0it0mw0j90o00is0oi0j7 0lv0lf0lu0ki0ma0ld',
+  'Lupus|1ro0f9|1u60fn1te0ff1s50ew1s40do1qj0cz1pe0bt1ri0ai1ry0bo1s80ck1t30dj1ut0eb1v90er 1s40do1t30dj',
+  'Lynx|0xw12l|0qk15e0t61580v612n0z210z11o10l12y0z71330yj',
+  'Mensa|0mr02s|0pn0480mz03t0kg0470l0057',
+  'Microscopium|2g20er|2ey0fn2eu0ct2h30dp2gv0g42fq0g32ey0fn',
+  'Musca|1ib04o|1d406f1fc0631gq05r1hc0611ih0531ge04x1gq05r',
+  'Norma|1vo0aj|1va0cf1wp0bs1w70b21v20bb1va0cf',
+  'Octans|2bo02t|1ok01q2n202g2im03j1ok01q',
+  'Pictor|0mz0b4|0sd07s0oc09e0o60at',
+  'Pyxis|10r0ib|0xo0dv1070f610g0fr10y0ha',
+  'Reticulum|0fg083|0hp07o0hv08k0gm07z0fl0710hp07o',
+  'Sagitta|28x0u1|2a20u12ak0u62bc0ug 2a40tv2ak0u6',
+  'Sculptor|00j0fw|0460gw2rc0h82p90g02q80ej',
+  'Scutum|26g0lj|25k0mq26e0np2620mi2550kz25k0mq',
+  'Serpens|1sp0qd|1tt0t91th0ug1tz0u11uj0tc1tt0t91t10rw1to0qr1u50q81vs0ny',
+  'Serpens|2610pu|1zo0km21k0kq2320ma23c0mq24l0o72700q6',
+  'Sextans|17v0n0|16c0ov1590mq17u0o717w0os',
+  'Telescopium|2590a0|23y0c92510c92560be',
+  'Triangulum|07m0yh|07z0x90940yr09o0yg07z0x9',
+  'Tucana|2ot07a|2l308b2p608v02a07k01i07100406u2lq0702l308b',
+  'Volans|0ut04p|11p06j0z506m0xw05x0uc0640tr05f0xw05x11p06j',
+  'Vulpecula|2a60uv|28e0uy2990vv2az0vq2bi0wq2cj0wr',
+];
+// </sky data>
+
+// Right ascension and declination in degrees, six characters each.
+const unpack = (packed) => packed.match(/.{6}/g).map((p) => [parseInt(p.slice(0, 3), 36) / 10, parseInt(p.slice(3), 36) / 10 - 90]);
+const SKY = {
+  stars: STARS.map(unpack),
+  shapes: CONSTELLATIONS.map((c) => { const [name, at, parts] = c.split('|'); return { name, at: unpack(at)[0], parts: parts.split(' ').map(unpack) }; }),
+};
+// Radius and opacity of the stars, from the brightest group to the faintest.
+const STAR_SIZES = [[2.3, 0.95], [1.8, 0.9], [1.4, 0.85], [1, 0.7], [0.7, 0.5]];
 const touching = () => window.matchMedia('(pointer: coarse)').matches;
 // Kept for this browser only, and not needed.
 const recall = (key) => { try { return localStorage.getItem(`earth-universe-${key}`); } catch { return null; } };
@@ -529,6 +650,10 @@ class SkyCard extends EarthCard {
   }
 
   static heading = 'Night sky';
+
+  static linger = 12000;
+
+  static sky = SKY;
 
   // ---- Which way it faces: by hand, by the phone's compass, or where the planets cross ----
   connectedCallback() {
@@ -561,7 +686,14 @@ class SkyCard extends EarthCard {
   }
 
   _drag(chart, x, held, more) {
-    if (chart !== 'turn' && chart !== 'dial') { super._drag(chart, x, held, more); return; }
+    // The constellations come with a finger or the mouse on the sky, and go a little after it.
+    const turning = chart === 'turn' || chart === 'dial';
+    const drawn = turning || !!(chart && this._drawnShapes);
+    if (drawn !== !!this._drawnShapes && this._config.constellations !== 'always') {
+      this._drawnShapes = drawn;
+      if (drawn) this._draw();
+    }
+    if (!turning) { super._drag(chart, x, held, more); return; }
     if (!held || !this._data) return;
     const spin = Math.atan2(more.fx - 0.5, 0.5 - more.fy) / RAD;
     if (more.down) { this._grab = { fx: more.fx, spin, from: this._facing(), moved: false }; return; }
@@ -584,6 +716,9 @@ class SkyCard extends EarthCard {
     if (!event.target.matches?.('svg[data-drag=dial]')) return false;
     const by = { ArrowRight: 15, ArrowUp: 15, ArrowLeft: -15, ArrowDown: -15 }[event.key];
     if (!by) return false;
+    clearTimeout(this._fade);
+    this._drawnShapes = true;
+    this._fade = setTimeout(() => this._drag(null), this.constructor.linger);
     this._turn(Math.round((this._facing() + by) / 15) * 15);
     return true;
   }
@@ -729,14 +864,24 @@ class SkyCard extends EarthCard {
     for (const a of [30, 60]) s += `<line x1="0" x2="${W}" y1="${py(a)}" y2="${py(a)}" stroke="#fff" opacity="0.12"/><text x="4" y="${py(a) - 3}">${a}°</text>`;
     const st = d.stars;
     const sidereal = st.sidereal + ((at - st.at) / DAY) * 360.98565;
-    for (const [name, ra, dec, mag] of st.list) {
+    const [sinLat, cosLat] = [Math.sin(st.latitude * RAD), Math.cos(st.latitude * RAD)];
+    const seen = ([ra, dec]) => {
       const hour = (sidereal - ra) * RAD;
-      const [la, de] = [st.latitude * RAD, dec * RAD];
-      const alt = Math.asin(Math.sin(la) * Math.sin(de) + Math.cos(la) * Math.cos(de) * Math.cos(hour)) / RAD;
-      if (alt < 1) continue;
-      const az = (Math.atan2(-Math.cos(de) * Math.sin(hour), Math.sin(de) * Math.cos(la) - Math.cos(de) * Math.sin(la) * Math.cos(hour)) / RAD + 360) % 360;
-      s += `<circle cx="${px(az).toFixed(1)}" cy="${py(alt).toFixed(1)}" r="${clamp(2.1 - mag * 0.5, 0.7, 2.6).toFixed(1)}" fill="#fff" opacity="0.85"><title>${html(name)}</title></circle>`;
-    }
+      const [sd, cd] = [Math.sin(dec * RAD), Math.cos(dec * RAD)];
+      return [Math.asin(sinLat * sd + cosLat * cd * Math.cos(hour)) / RAD,
+        (Math.atan2(-cd * Math.sin(hour), sd * cosLat - cd * sinLat * Math.cos(hour)) / RAD + 360) % 360];
+    };
+    // A dot of each size is a line of no length with round ends, so that many stars are few elements.
+    SKY.stars.forEach((group, i) => {
+      let dots = '';
+      for (const star of group) {
+        const [alt, az] = seen(star);
+        if (alt > 0.5 && Math.abs(aside(az)) < VIEW / 2) dots += `M${px(az).toFixed(1)} ${py(alt).toFixed(1)}h0`;
+      }
+      s += `<path class="stars" d="${dots}" stroke-width="${STAR_SIZES[i][0] * 2}" opacity="${STAR_SIZES[i][1]}"/>`;
+    });
+    const under = s;
+    s = '';
     const up = [];
     const behind = [];
     for (const name of Object.keys(d.tracks)) {
@@ -760,6 +905,8 @@ class SkyCard extends EarthCard {
     });
     s += `<path d="M${W / 2 - 5} ${ground + 1}h10l-5 5Z" fill="#f47230"/>`;
     const placed = [];
+    // Room kept for the 30 and 60 degree marks.
+    const labels = [30, 60].map((a) => [0, py(a) - 14, 28, py(a) - 1]);
     for (const b of up.sort((a, c) => a.y - c.y)) {
       const r = b.name === 'Moon' ? 7 : 4.5;
       s += b.name === 'Moon' ? `<g transform="translate(${b.x - 8} ${b.y - 8}) scale(0.16)">${this._moon(d)}</g>` : `<circle cx="${b.x}" cy="${b.y}" r="${r}" fill="${COLORS[b.name]}" stroke="#0b1a2e" stroke-width="1.5"/>`;
@@ -771,7 +918,9 @@ class SkyCard extends EarthCard {
       while (clash()) ly += 12;
       placed.push({ x: lx, y: ly });
       s += `<text class="strong" x="${lx}" y="${Math.min(ly, ground - 4)}" text-anchor="${flip ? 'end' : 'start'}">${b.name}</text>`;
+      labels.push(flip ? [lx - w - 4, ly - 10, lx + 20, ly + 4] : [lx - 20, ly - 10, lx + w + 4, ly + 4]);
     }
+    s = under + this._shapes(d, W, ground, { seen, aside, px, py }, labels) + s;
 
     // When each is up, from sunset to sunrise.
     const rows = Object.keys(d.tracks);
@@ -832,11 +981,54 @@ class SkyCard extends EarthCard {
     const eclipses = d.events.filter((e, i) => i >= wanted && /eclipse/.test(e.kind));
     const nextEclipse = eclipses.length ? `<div class="note">Next eclipse seen from here: ${html(eclipses[0].title.toLowerCase())}, ${html(far(eclipses[0].time))}.</div>` : '';
     const compassRow = `<div class="compass"><svg data-drag="dial" viewBox="0 0 100 100" role="slider" tabindex="0" aria-label="Direction you are facing" aria-valuemin="0" aria-valuemax="359" aria-valuenow="${Math.round(facing)}" aria-valuetext="${compass(facing)}">${this._dial(facing)}</svg>
-      <div><div class="value">Facing ${compass(facing)}</div><div class="label">${html([this._compassWords(), hidden.length ? `Behind you: ${listed(hidden)}.` : ''].filter(Boolean).join(' '))}</div></div>
+      <div><div class="value">Facing ${compass(facing)}</div><div class="label">${html([this._compassWords(), ['always', 'never'].includes(this._config.constellations) || this._drawnShapes || ['ask', 'lost', 'denied'].includes(this._follow) ? '' : 'Touch the sky for the constellations.', hidden.length ? `Behind you: ${listed(hidden)}.` : ''].filter(Boolean).join(' '))}</div></div>
       ${this._canFollow() ? `<button data-act="compass" aria-pressed="${this._follow === 'on'}">Compass</button>` : ''}</div>`;
     return `${facts}<svg class="night" data-drag="turn" viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="The sky at ${html(this._clock(at))}, facing ${compass(facing)}">${s}</svg>${compassRow}
       <svg data-drag="when" viewBox="0 0 ${W} ${TH}" height="${TH}" role="img" aria-label="When the Moon and planets are up" style="margin-top:6px">${g}</svg>
       <div class="tip">${html(tip)}${this._at ? '' : '. Slide along the bars for another time.'}</div>${moon}${events ? `<h3>Coming up</h3><ul>${events}</ul>` : ''}${nextEclipse}`;
+  }
+
+  // The constellations: thin lines, and their names where there is room for them.
+  _shapes(d, W, ground, { seen, aside, px, py }, labels) {
+    const mode = this._config.constellations;
+    if (mode === 'never' || (mode !== 'always' && !this._drawnShapes)) return '<g class="shapes"></g>';
+    let path = '';
+    let names = '';
+    const free = (box) => box[0] > 2 && box[2] < W - 2 && box[1] > 2 && box[3] < ground - 2
+      && !labels.some((q) => box[0] < q[2] && box[2] > q[0] && box[1] < q[3] && box[3] > q[1]);
+    for (const { name, at, parts } of SKY.shapes) {
+      for (const part of parts) {
+        let last = null;
+        for (const star of part) {
+          const [alt, az] = seen(star);
+          const p = { alt, side: aside(az), x: px(az), y: ground - (alt / 90) * (ground - 14) };
+          // Not the ones that go round behind, or that run past straight overhead.
+          if (last && Math.max(alt, last.alt) > 0 && Math.abs(p.side - last.side) < 90) path += `M${last.x.toFixed(1)} ${last.y.toFixed(1)}L${p.x.toFixed(1)} ${p.y.toFixed(1)}`;
+          last = p;
+        }
+      }
+      const [alt, az] = seen(at);
+      if (alt < 4 || alt > 82) continue;
+      const half = name.length * 2.6 + 3;
+      // There, or a little to one side.
+      const spot = [[0, 0], [0, 12], [0, -12], [18, 0], [-18, 0], [18, 12], [-18, 12]].map(([dx, dy]) => [px(az) + dx, py(alt) + dy])
+        .find(([x, y]) => free([x - half, y - 9, x + half, y + 4]));
+      if (!spot) continue;
+      const [x, y] = spot;
+      labels.push([x - half, y - 9, x + half, y + 4]);
+      names += `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="middle">${name}</text>`;
+    }
+    // The brightest stars by name, where there is still room.
+    for (const [name, ra, dec, mag] of d.stars.list) {
+      const [alt, az] = seen([ra, dec]);
+      if (mag > 1.3 || alt < 2 || Math.abs(aside(az)) > VIEW / 2) continue;
+      const [x, y, w] = [px(az), py(alt), name.length * 4.9 + 3];
+      const spot = [[x + 5, y + 3, 'start', x + 4], [x - 5, y + 3, 'end', x - w - 4]].find(([, ly, , left]) => free([left, ly - 8, left + w, ly + 2]));
+      if (!spot) continue;
+      labels.push([spot[3], spot[1] - 8, spot[3] + w, spot[1] + 2]);
+      names += `<text class="star" x="${spot[0].toFixed(1)}" y="${spot[1].toFixed(1)}" text-anchor="${spot[2]}">${html(name)}</text>`;
+    }
+    return `<g class="shapes shown"><path d="${path}"/>${names}</g>`;
   }
 
   // Five weeks of the Moon, a row for each week.
@@ -868,7 +1060,7 @@ class SkyCard extends EarthCard {
 
   static getConfigForm() {
     return {
-      schema: [{ name: 'title', selector: { text: {} } }, SUMMARY, { name: 'events', default: 6, selector: { number: { min: 0, max: 20, mode: 'box' } } }, COMPASS, PLACE],
+      schema: [{ name: 'title', selector: { text: {} } }, SUMMARY, { name: 'events', default: 6, selector: { number: { min: 0, max: 20, mode: 'box' } } }, SHAPES, COMPASS, PLACE],
       computeLabel,
     };
   }

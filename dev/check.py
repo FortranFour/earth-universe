@@ -115,6 +115,26 @@ with sync_playwright() as p:
     sky.wait_for_timeout(400)
     facing = "page.children[0].shadowRoot.querySelector('.compass .value').textContent"
     check("compass: faces south at first", sky.evaluate(facing), "Facing south")
+    # The constellations: with a finger on the sky, and for a while after.
+    shapes = "[...page.children[0].shadowRoot.querySelectorAll('.shapes text')].map((t) => t.textContent)"
+    spot = sky.evaluate("(()=>{const b=page.children[0].shadowRoot.querySelector('[data-drag=turn]').getBoundingClientRect();return [b.x+b.width/2,b.y+60]})()")
+    check("sky: many stars", sky.evaluate("page.children[0].shadowRoot.querySelectorAll('.stars').length && [...page.children[0].shadowRoot.querySelectorAll('.stars')].map((p) => p.getAttribute('d').split('M').length - 1).reduce((a, b) => a + b)"), lambda n: 150 < n < 700)
+    check("sky: no constellations before a touch", sky.evaluate(shapes), [])
+    sky.touchscreen.tap(*spot)
+    check("sky: constellations at a touch", sky.evaluate(shapes), lambda t: len(t) > 8 and "Orion" in t)
+    check("sky: names do not overlap", sky.evaluate("""(() => { const b = [...page.children[0].shadowRoot.querySelectorAll('.shapes text')].map((t) => [t.textContent, t.getBoundingClientRect()]);
+      return b.flatMap(([n, p], i) => b.slice(i + 1).filter(([, q]) => p.left < q.right && p.right > q.left && p.top + 2 < q.bottom - 2 && p.bottom - 2 > q.top + 2).map(([m]) => `${n}/${m}`)); })()"""), [])
+    # Each named star lies on one that is drawn.
+    check("sky: bright stars in their places", sky.evaluate("""(() => { const c = page.children[0], d = c._data;
+      const drawn = SKYTEST(c); return d.stars.list.filter(([, ra, dec]) => !drawn.some(([r, e]) => Math.abs(e - dec) < 0.4 && Math.abs(((r - ra + 540) % 360) - 180) * Math.cos(dec * Math.PI / 180) < 0.4)).map(([n]) => n); })()""".replace("SKYTEST(c)", "c.constructor.sky.stars.flat()")), [])
+    sky.wait_for_timeout(12600)
+    check("sky: and they go again", sky.evaluate(shapes), [])
+    sky.evaluate("page.children[0].setConfig({ constellations: 'always' })")
+    check("sky: constellations always", len(sky.evaluate(shapes)), lambda n: n > 8)
+    sky.evaluate("page.children[0].setConfig({ constellations: 'never' })")
+    sky.touchscreen.tap(*spot)
+    check("sky: constellations never", sky.evaluate(shapes), [])
+    sky.evaluate("page.children[0].setConfig({})")
     held = """([alpha, beta, gamma]) => { for (let i = 0; i < 40; i++) window.dispatchEvent(new DeviceOrientationEvent(
       'deviceorientationabsolute', { alpha, beta, gamma, absolute: true })); }"""
 

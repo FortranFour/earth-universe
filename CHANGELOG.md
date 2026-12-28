@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0
+
+- The night sky has some 900 stars, down to magnitude 4.5, instead of the 47 brightest.
+- Touch the sky, or point at it, for the constellations: thin lines, their names, and the names of the brightest stars. They turn with the sky and go a few seconds after you let go. *Constellations* in the card editor, or `constellations: always` or `never`, changes that.
+
 ## 0.6.1
 
 - The Compass button no longer disappears on a phone that has a compass: not after it was turned off and the page opened again, and not when the phone is slow to send its first reading. The card says when nothing has come yet or the phone did not allow it.
