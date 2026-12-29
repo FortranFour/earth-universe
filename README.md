@@ -28,8 +28,10 @@ If you choose a weather entity, clouds are added to the night sky, UV and solar 
 2. *Settings → Devices & services → Add integration → Earth & Universe*. Everything is filled in from your home location; press *Submit*.
 3. Add the cards to a dashboard: *Earth & Universe: Tides*, *Tidal current*, *Waves*, *Night sky*, *Sunlight* and *Time to sunburn*.
 
+**The cards are not in the list, or "Custom element not found"?** The browser is still showing the page from before the restart. Restarting Home Assistant again does not help: reload the page, past the browser's cache, with Ctrl+Shift+R (Cmd+Shift+R on a Mac). In the Home Assistant app on a phone, use *Settings → Companion app → Debugging → Reset frontend cache*. This can also be needed after an update.
+
 ```yaml
-type: custom:earth-universe-tide-card   # or earth-universe-current-card, -sky-card, -sun-card, -burn-card
+type: custom:earth-universe-tide-card   # or earth-universe-wave-card, -current-card, -sky-card, -sun-card, -burn-card
 title: Tides                            # leave empty for no title
 summary: true                           # the main points in words, at the top; off unless you ask
 ```
