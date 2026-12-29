@@ -1,7 +1,8 @@
 """Takes the pictures in docs/. Run from the repository root, with Playwright and Pillow.
 
-for t in day:2026-12-27T19:00 night:2026-12-28T05:30; do mkdir -p /tmp/shots/${t%%:*}
+for t in day:2026-12-29T19:45 night:2026-12-30T05:30; do mkdir -p /tmp/shots/${t%%:*}
   CARD_NOW=${t#*:}:00+00:00 CARD_DATA=/tmp/shots/${t%%:*} python -m pytest -k cards_and_calendar; done
+cp <what the wave card gets in a real Home Assistant, from about that day> /tmp/shots/waves.json
 python dev/pictures.py /tmp/shots
 """
 import functools
@@ -17,7 +18,7 @@ from playwright.sync_api import sync_playwright
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(
     type("Quiet", (http.server.SimpleHTTPRequestHandler,), {"log_message": lambda *a: None}), directory="."))
 threading.Thread(target=server.serve_forever, daemon=True).start()
-CARDS = ("tide", "sky", "sun", "current", "burn")
+CARDS = ("tide", "wave", "current", "sky", "sun", "burn")
 WIDTH = 350
 
 
@@ -36,18 +37,20 @@ def slide(page, card, chart, part, drag=False):
 
 
 def skin(page, value):
-    page.evaluate("""(v) => { const i = page.children[4].shadowRoot.querySelector('input');
+    page.evaluate("""(v) => { const i = page.children[5].shadowRoot.querySelector('input');
       i.value = v; i.dispatchEvent(new Event('input', { bubbles: true })); }""", value)
 
 
 def picture(browser, folder, dark, choose):
     data = open(f"{folder}/cards.json").read()
-    page = browser.new_page(viewport={"width": 5 * WIDTH + 72, "height": 1000}, device_scale_factor=2)
+    page = browser.new_page(viewport={"width": 6 * WIDTH + 84, "height": 1000}, device_scale_factor=2)
     page.route("**/cards.json", lambda route: route.fulfill(body=data, content_type="application/json"))
+    waves = open(f"{folder}/../waves.json").read()
+    page.route("**/waves.json", lambda route: route.fulfill(body=waves, content_type="application/json"))
     page.clock.set_fixed_time(json.loads(data)["sky"]["now"])
     page.goto(f"http://127.0.0.1:{server.server_port}/dev/harness.html")
     types = json.dumps([f"earth-universe-{card}-card" for card in CARDS])
-    page.evaluate(f"make({types},{json.dumps(dark)},{WIDTH},undefined,undefined,{{summary:{json.dumps(not dark)}}})")
+    page.evaluate(f"make({types},{json.dumps(dark)},{WIDTH},undefined,undefined,{{summary:{json.dumps(not dark)},spot:'Scripps Pier'}})")
     page.wait_for_timeout(500)
     choose(page)
     page.wait_for_timeout(200)
@@ -62,12 +65,13 @@ def light(page):
     slide(page, "sky", "when", 0.3)
     slide(page, "sun", "uv", 0.68)
     slide(page, "current", "current", 0.45)
+    slide(page, "wave", "waves", 0.76)
 
 
 def dark(page):
     press(page, "tide", "week")
     press(page, "sky", "month")
-    page.evaluate("page.children[1]._turn(120)")
+    page.evaluate("page.children[3]._turn(120)")
     slide(page, "sun", "year", 0.5)
     skin(page, 4)
     slide(page, "burn", "start", 0.38, True)

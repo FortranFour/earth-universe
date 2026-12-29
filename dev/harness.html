@@ -10,7 +10,7 @@ window.make = async (types, dark, width, zone = 'America/Los_Angeles', units = '
   const v = dark ? { '--page': '#111', '--primary-color': '#009ac7', '--card-background-color': '#1c1c1c', '--primary-text-color': '#e1e1e1', '--secondary-text-color': '#9b9b9b', '--divider-color': 'rgba(225,225,225,.14)', '--secondary-background-color': '#282828' }
     : { '--page': '#f0f0f0', '--primary-color': '#009ac7', '--card-background-color': '#fff', '--primary-text-color': '#141414', '--secondary-text-color': '#5e5e5e', '--divider-color': 'rgba(0,0,0,.12)', '--secondary-background-color': '#ececec' };
   Object.entries(v).forEach(([k, x]) => document.documentElement.style.setProperty(k, x));
-  const data = await (await fetch(window.DATA || 'cards.json')).json();
+  const data = { waves: await (await fetch('waves.json')).json(), ...await (await fetch(window.DATA || 'cards.json')).json() };
   window.hass = { locale: { language: 'en', time_format: 'language' }, config: { time_zone: zone, unit_system: { length: units } }, callWS: async (m) => ({ ...structuredClone(data[m.card]), zone }) };
   page.replaceChildren(...types.map((t) => { const c = document.createElement(t); c.style.width = `${width}px`; c.setConfig(config); c.hass = window.hass; return c; }));
 };

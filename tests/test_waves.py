@@ -81,7 +81,7 @@ async def test_along_the_shore(home, hass_ws_client, aioclient_mock):  # noqa: F
     await settle(home)
     got = await ask(home, hass_ws_client)
     if folder := os.environ.get("CARD_DATA"):
-        json.dump(got | {"now": dt_util.utcnow().timestamp()}, open(f"{folder}/waves.json", "w"))
+        json.dump(got, open(f"{folder}/waves.json", "w"))
     names = [spot["name"] for spot in got["spots"] if spot["name"]]
     assert names == ["Marine Street", "La Jolla Cove", "La Jolla Shores", "Scripps Pier", "Sumner Canyon", "Black’s Beach", "Torrey Pines"]
     # 61 and the odd ones with a name, without the missing one and the damaged one.

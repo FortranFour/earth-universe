@@ -2,11 +2,11 @@
 
 Tides, the night sky and sunlight for Home Assistant, **calculated on your own server** from your home location. No account, no key, no cloud. Only the wave forecast is fetched, and only if you turn it on.
 
-![The five cards in the evening, dark theme, with the week of tides and the month of the Moon open](docs/cards.png)
+![The six cards in the evening, dark theme, with the week of tides and the month of the Moon open](docs/cards.png)
 
 By day in a light theme, with the optional summary at the top of each card:
 
-![The five cards in the morning, light theme, each with a summary](docs/cards-light.png)
+![The six cards by day, light theme, each with a summary](docs/cards-light.png)
 
 *Sample data for La Jolla, California. Any location works.*
 
@@ -42,6 +42,17 @@ The sky card also takes `events`, how many coming events to list (6), `compass`,
 
 **Another place**, such as a holiday home: add the integration again and choose the location and its time zone. Each card then has a *Place* choice.
 
+## Waves
+
+![The wave card, light and dark: five days of wave height at Scripps Pier, and the height along the shore from Marine Street to Torrey Pines](docs/wave.png)
+
+Turn on *Wave forecast* in the options of Earth & Universe. It is the one part that uses the internet, because waves depend on winds and storms far away and cannot be worked out at home.
+
+- **On the coast of California** the forecast is from the [Coastal Data Information Program](https://cdip.ucsd.edu) at Scripps Institution of Oceanography, which has a prediction site every 100 m along the shore. The card shows 12 km of it as you would see it from the land, with a bar for every second site. Touch the curve and the shore shows that moment; tap the shore and the curve is for that place. Where the sea floor changes quickly the difference is large: in the picture the waves are 6 ft at Sumner Canyon and 12 ft at Black's, a mile up the coast.
+- **Elsewhere** it is [Open-Meteo](https://open-meteo.com)'s forecast for the open sea in front of you, without a shore. It is free for non-commercial use, and is sent your location to about a kilometer.
+
+It is fetched four times a day and kept through a restart. The card starts at the named place nearest home, or at the one you choose with *Start at this place*, or `spot: Scripps Pier`. So far the places around La Jolla have names. Others can be tapped all the same; tell me the ones you miss.
+
 ## Solar panels in the Energy dashboard
 
 1. In the options of Earth & Universe, choose your *solar panel energy meter*. If the Energy dashboard already has one, it is filled in when you first set this up.
@@ -51,7 +62,8 @@ The sky card also takes `events`, how many coming events to list (6), `compass`,
 
 - **Tides** agree with NOAA's own predictions within about 2 minutes and 0.03 ft at La Jolla, Seattle, Boston, Honolulu, East Point and Indian Key, and within 0.1 ft of a 23 ft tide at Anchorage, where a slow high can be 7 minutes off. Outside the US they have not been compared with official tables.
 - **Tidal currents** agree with NOAA within 3 minutes and 0.03 knots at five of the seven stations compared. The weakest was Galveston, at 17 minutes and 0.15 knots.
-- Storms, wind and river flow are not in any of these predictions.
+- Storms, wind and river flow are not in the tides or currents.
+- **Waves** are a forecast, and CDIP calls its model experimental. The heights are for water 10 to 15 m deep and are the average of the highest third of the waves, so some are bigger, and surf at the beach differs.
 - **Positions and eclipses** come from [PyEphem](https://rhodesmill.org/pyephem/), normally good to about a minute for rising and setting.
 - **UV and solar power** are for a cloudless day with typical ozone. Real values are often lower. The clouds are an estimate.
 - **The solar forecast** learns, for each hour of the day, how much of a clear sky's sunlight your panels turned into energy over the last 14 days, so shade counts. Tested on a year of one shaded roof in California, without knowing the clouds, 7 days in 10 came within 10% of what the panels made. It needs a few days of history, and a long run of bad weather makes it too low for a while.
@@ -59,7 +71,7 @@ The sky card also takes `events`, how many coming events to list (6), `compass`,
 - **Meteor showers** are from the International Meteor Organization's 2027 calendar.
 - **Time to sunburn** follows the UV through the day, with the forecast clouds if there are any. It uses doses toward the low end of [published ranges](https://pmc.ncbi.nlm.nih.gov/articles/PMC7379718/) for each skin type, so it leans short. It is a rough guide for skin without sunscreen, not medical advice. People of one type differ, and UV harms every skin type before it shows.
 
-**Do not use the tides or currents for navigation.** For an eclipse of the Sun, use eclipse glasses.
+**Do not use the tides, currents or waves for navigation.** For an eclipse of the Sun, use eclipse glasses.
 
 ## Why a station?
 

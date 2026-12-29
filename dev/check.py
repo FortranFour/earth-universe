@@ -16,7 +16,7 @@ server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(
 threading.Thread(target=server.serve_forever, daemon=True).start()
 NOW = json.load(open("dev/cards.json"))["sky"]["now"]
 OUT = sys.argv[1] if len(sys.argv) > 1 else None
-ALL = "['earth-universe-tide-card','earth-universe-sky-card','earth-universe-sun-card','earth-universe-current-card','earth-universe-burn-card']"
+ALL = "['earth-universe-tide-card','earth-universe-sky-card','earth-universe-sun-card','earth-universe-current-card','earth-universe-burn-card','earth-universe-wave-card']"
 failed = []
 
 
@@ -35,7 +35,7 @@ with sync_playwright() as p:
         ("dark", "true", 330, NOW + 14 * 3600, "America/Los_Angeles", "mi"),
         ("metric", "false", 450, NOW + 4 * 3600, "Europe/Paris", "km"),
     ):
-        page = browser.new_page(viewport={"width": 5 * width + 90, "height": 1180}, device_scale_factor=1.4)
+        page = browser.new_page(viewport={"width": 6 * width + 100, "height": 1180}, device_scale_factor=1.4)
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.clock.set_fixed_time(at)
         page.goto(f"http://127.0.0.1:{server.server_port}/dev/harness.html")
@@ -54,7 +54,7 @@ with sync_playwright() as p:
         check(f"{name}: labels inside", page.evaluate(overflow), [])
         if OUT:
             page.screenshot(path=f"{OUT}/{name}.png")
-        for card, chart, want in ((0, "tide", "% max"), (1, "when", "cloud"), (2, "uv", "W/m²"), (2, "year", "of daylight"), (3, "current", " kn")):
+        for card, chart, want in ((0, "tide", "% max"), (1, "when", "cloud"), (2, "uv", "W/m²"), (2, "year", "of daylight"), (3, "current", " kn"), (5, "waves", "Swell"), (5, "shore", "Tap for its forecast")):
             box = page.evaluate(f"""(()=>{{const b=page.children[{card}].shadowRoot.querySelector('svg[data-drag={chart}]').getBoundingClientRect();return [b.x,b.y,b.width,b.height]}})()""")
             page.mouse.move(box[0] + box[2] * 0.62, box[1] + box[3] * 0.5)
             page.wait_for_timeout(60)
