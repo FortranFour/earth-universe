@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.1
+
+- An iPhone no longer asks about its compass at every visit. It is asked only when you tap *Compass* on the night sky, not when the card opens or the sky is touched.
+
 ## 0.9.0
 
 - A light map under the shore of the wave card, in California: lines of equal height on the land and of equal depth on the sea floor. It shows the canyons, points and shelves that make the waves differ from one beach to the next. The heights are NOAA's and come with the integration, so nothing more is fetched.

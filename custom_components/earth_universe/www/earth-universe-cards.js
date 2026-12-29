@@ -658,6 +658,9 @@ class SkyCard extends EarthCard {
 
   static sky = SKY;
 
+  // An iPhone has allowed its compass since this page was loaded. It forgets that afterwards.
+  static allowed = false;
+
   // ---- Which way it faces: by hand, by the phone's compass, or where the planets cross ----
   connectedCallback() {
     super.connectedCallback();
@@ -708,11 +711,10 @@ class SkyCard extends EarthCard {
     this._turn(g.from + by);
   }
 
-  // A tap on the dial turns to that side; a tap on the sky lets an iPhone ask about its compass.
+  // A tap on the dial turns to that side.
   _tap(chart) {
     if (!this._grab || this._grab.moved) return;
     if (chart === 'dial') this._turn(Math.round((this._facing() + this._grab.spin) / 45) * 45);
-    else if (chart === 'turn' && this._follow === 'ask') this._startCompass(true);
   }
 
   _key(event) {
@@ -742,9 +744,9 @@ class SkyCard extends EarthCard {
 
   _compassWords() {
     if (this._follow === 'on') return 'Following your phone.';
-    if (this._follow === 'ask') return 'Tap the sky to follow your phone’s compass, or drag it to turn.';
+    if (this._follow === 'ask') return 'Tap Compass to follow your phone, or drag the sky to turn it.';
     if (this._follow === 'lost') return 'Nothing from your phone’s compass yet. Tap Compass to try again, or drag the sky to turn it.';
-    if (this._follow === 'denied') return 'Your phone did not allow its compass. To be asked again, close this page or app fully, open it and tap the sky.';
+    if (this._follow === 'denied') return 'Your phone did not allow its compass. To be asked again, close this page or app fully, open it and tap Compass.';
     const phone = touching() && Math.min(window.screen.width, window.screen.height) < 500;
     return `Drag the sky or the dial to turn.${phone && !window.isSecureContext && this._config.compass !== false ? ' Your phone’s compass needs an https address.' : ''}`;
   }
@@ -753,10 +755,12 @@ class SkyCard extends EarthCard {
     this._stopCompass();
     if (!this._mayFollow()) { this._follow = 'none'; return; }
     const started = this._started = {};
-    // An iPhone lets a page ask only when it is tapped.
+    // An iPhone asks each time a page is opened, so it is left alone until the button is tapped.
     if (typeof window.DeviceOrientationEvent.requestPermission === 'function') {
+      if (!tapped && !SkyCard.allowed) { this._follow = 'ask'; this._draw(); return; }
       let answer = 'later';
       try { answer = await window.DeviceOrientationEvent.requestPermission(); } catch { /* Not without a tap. */ }
+      SkyCard.allowed = answer === 'granted';
       if (this._started !== started || !this.isConnected) return;
       if (answer !== 'granted') { this._follow = tapped && answer === 'denied' ? 'denied' : 'ask'; this._draw(); return; }
     }

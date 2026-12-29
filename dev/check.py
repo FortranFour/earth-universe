@@ -156,13 +156,18 @@ with sync_playwright() as p:
         sky.screenshot(path=f"{OUT}/compass.png")
     # An iPhone: asks at a tap, and counts alpha from anywhere.
     sky.evaluate("""() => { localStorage.clear(); let tapped = false; window.addEventListener('click', () => { tapped = true; }, true);
-      DeviceOrientationEvent.requestPermission = async () => { if (!tapped) throw new Error('tap'); return 'granted'; };
+      window.asked = 0;
+      DeviceOrientationEvent.requestPermission = async () => { window.asked += 1; if (!tapped) throw new Error('tap'); return 'granted'; };
       make(['earth-universe-sky-card'], false, 370); }""")
     sky.wait_for_timeout(400)
-    check("iPhone: waits for a tap", sky.evaluate("page.children[0].shadowRoot.querySelector('.compass').textContent"), lambda t: "Tap the sky" in t)
+    check("iPhone: waits for the button", sky.evaluate("page.children[0].shadowRoot.querySelector('.compass').textContent"), lambda t: "Tap Compass" in t)
     box = sky.evaluate("(()=>{const b=page.children[0].shadowRoot.querySelector('[data-drag=turn]').getBoundingClientRect();return [b.x,b.y,b.width,b.height]})()")
     sky.touchscreen.tap(box[0] + 100, box[1] + 60)
     sky.wait_for_timeout(200)
+    check("iPhone: does not ask when opened or touched", sky.evaluate("asked"), 0)
+    sky.evaluate("page.children[0].shadowRoot.querySelector('button[data-act=compass]').click()")
+    sky.wait_for_timeout(200)
+    check("iPhone: asks at the button", sky.evaluate("asked"), 1)
     apple = """([kind, alpha, beta, compass]) => { for (let i = 0; i < 40; i++) { const e = new DeviceOrientationEvent(kind, { alpha, beta, gamma: 0 });
       Object.defineProperty(e, 'webkitCompassHeading', { value: compass }); Object.defineProperty(e, 'webkitCompassAccuracy', { value: 10 }); window.dispatchEvent(e); } }"""
     now = "Number(page.children[0].shadowRoot.querySelector('[data-drag=dial]').getAttribute('aria-valuenow'))"

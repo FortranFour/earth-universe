@@ -40,7 +40,7 @@ All of this is in the card editor too. The summary is tinted with your theme's p
 
 The sky card also takes `events`, how many coming events to list (6), `compass`, whether it follows the phone's compass (`true`), and `constellations`, whether their lines and names are drawn when you touch the sky (`touch`), `always` or `never`.
 
-**Which way the sky faces:** drag it sideways, or turn the dial under it. On a phone it turns with you as you do, held flat or up against the sky. Phones only allow that on an https address, and an iPhone first asks, when you tap the sky. A phone's compass can be several degrees off, more so near metal.
+**Which way the sky faces:** drag it sideways, or turn the dial under it. On a phone it turns with you as you do, held flat or up against the sky. Phones only allow that on an https address, and an iPhone asks first. It asks again each time a page is opened, so on an iPhone the sky only follows after you tap **Compass**. A phone's compass can be several degrees off, more so near metal.
 
 **Another place**, such as a holiday home: add the integration again and choose the location and its time zone. Each card then has a *Place* choice.
 
