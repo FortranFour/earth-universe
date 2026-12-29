@@ -81,7 +81,7 @@ const STYLE = `
   .summary ha-icon { --mdc-icon-size: 22px; color: var(--primary-color, #03a9f4); }
   .summary b { display: block; font-size: 14px; font-weight: 500; line-height: 20px; letter-spacing: 0.1px; }
   .summary span { display: block; font-size: 12px; line-height: 16px; letter-spacing: 0.3px; }
-  .big { font-size: 34px; line-height: 40px; font-weight: 500; margin: 0 4px; }
+  .big { font-size: 28px; line-height: 34px; font-weight: 400; margin: 0 4px; }
   .skin { margin: 14px 4px 0; }
   .skin input { -webkit-appearance: none; appearance: none; display: block; width: 100%; height: 44px; margin: 0; border-radius: 10px; cursor: pointer; border: 1px solid var(--divider-color); box-sizing: border-box; padding: 0; }
   .skin input::-webkit-slider-thumb { -webkit-appearance: none; width: calc(100% / 6); height: 42px; border-radius: 9px; border: 3px solid #fff; background: transparent; box-shadow: 0 0 0 2px #257de0, inset 0 0 0 1px rgba(0,0,0,.35); }
