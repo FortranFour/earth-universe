@@ -19,6 +19,7 @@
         "data": {
           "station": "Tides",
           "current": "Tidal current (US waters)",
+          "waves": "Wave forecast (uses the internet)",
           "weather": "Local weather (optional)",
           "skin": "Skin type, for time to sunburn",
           "solar": "Solar panel energy meter (optional)"
@@ -26,6 +27,7 @@
         "data_description": {
           "station": "The closest tide station, unless you choose another.",
           "current": "The closest station within 25 km (15 miles). Currents differ from one channel to the next, so choose the one you care about.",
+          "waves": "Off, nothing leaves this server. On, the forecast is fetched a few times a day: from Scripps Institution of Oceanography on the coast of California, and from Open-Meteo elsewhere, which is sent the location to about a kilometer.",
           "weather": "Adds clouds to the night sky, UV and solar power, and air pressure to the tides. Without it everything still works, for a clear sky.",
           "skin": "An estimate for unprotected skin. It is not medical advice.",
           "solar": "Forecasts what your panels will make, by learning from the last two weeks of this meter. Nothing to fill in about the panels."
@@ -40,6 +42,7 @@
         "data": {
           "station": "Tides",
           "current": "Tidal current (US waters)",
+          "waves": "Wave forecast (uses the internet)",
           "weather": "Local weather (optional)",
           "skin": "Skin type, for time to sunburn",
           "solar": "Solar panel energy meter (optional)"
@@ -47,6 +50,7 @@
         "data_description": {
           "station": "The closest tide station, unless you choose another.",
           "current": "The closest station within 25 km (15 miles). Currents differ from one channel to the next, so choose the one you care about.",
+          "waves": "Off, nothing leaves this server. On, the forecast is fetched a few times a day: from Scripps Institution of Oceanography on the coast of California, and from Open-Meteo elsewhere, which is sent the location to about a kilometer.",
           "weather": "Adds clouds to the night sky, UV and solar power, and air pressure to the tides. Without it everything still works, for a clear sky.",
           "skin": "An estimate for unprotected skin. It is not medical advice.",
           "solar": "Forecasts what your panels will make, by learning from the last two weeks of this meter. Nothing to fill in about the panels."

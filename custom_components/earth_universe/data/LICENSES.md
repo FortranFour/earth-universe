@@ -14,6 +14,12 @@ under 0.5 mm are left out. The stations come from:
 
 The tide sensor shows the source and licence of the station in use.
 
+# The shore of California, and the wave forecasts
+
+`shore.csv.gz` has the labels and beach positions of the prediction sites of CDIP's MOP v1.1 model, from its [table of transects](https://cdip.ucsd.edu/MOP_v1.1/), packed by `dev/build_shore.py`. The forecasts are fetched from the [Coastal Data Information Program](https://cdip.ucsd.edu), Scripps Institution of Oceanography, whose files say: "These data may be redistributed and used without restriction." CDIP is supported by the U.S. Army Corps of Engineers and the California Department of Boating and Waterways.
+
+Elsewhere the forecast is from [Open-Meteo.com](https://open-meteo.com), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), free for non-commercial use, with data of MeteoFrance, ECMWF, NOAA and DWD.
+
 # Stars and constellation lines
 
 Packed into `www/earth-universe-cards.js` by `dev/build_sky.py` from [d3-celestial](https://github.com/ofrohn/d3-celestial) 0.7.35, under this licence:

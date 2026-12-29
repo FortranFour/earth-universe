@@ -12,6 +12,7 @@ from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResu
 from homeassistant.const import CONF_LATITUDE, CONF_LOCATION, CONF_LONGITUDE, CONF_NAME, CONF_TIME_ZONE
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.selector import (
+    BooleanSelector,
     EntitySelector,
     EntitySelectorConfig,
     LocationSelector,
@@ -29,6 +30,7 @@ from .const import (
     CONF_SKIN,
     CONF_SOLAR,
     CONF_STATION,
+    CONF_WAVES,
     CONF_WEATHER,
     CURRENT_REACH_KM,
     DEFAULT_SKIN,
@@ -97,6 +99,7 @@ async def _schema(
             vol.Required(CONF_CURRENT, default=options.get(CONF_CURRENT, AUTOMATIC)): await pick(
                 CONF_CURRENT, CURRENT_REACH_KM, CURRENTS
             ),
+            vol.Required(CONF_WAVES, default=bool(options.get(CONF_WAVES))): BooleanSelector(),
             vol.Optional(CONF_WEATHER, description={"suggested_value": weather}): EntitySelector(
                 EntitySelectorConfig(domain="weather")
             ),

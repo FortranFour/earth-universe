@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.0
+
+- New: a wave card. The height of the waves for five days, how much of it is swell from far away, and the direction and period for each day. On the coast of California it also shows 12 km of shore from the land, with a bar for the waves at every second of Scripps' prediction sites, 200 m apart: touch the curve and the shore follows, tap the shore and the curve is for that place.
+- Waves are the one thing this cannot work out at home, so they are off until you turn on *Wave forecast* in the options. In California the forecast comes from CDIP at Scripps Institution of Oceanography. Elsewhere it is Open-Meteo's for the open sea, which is sent your location to about a kilometer. It is fetched four times a day and kept through a restart.
+- The time to sunburn is in the size of the weather card's text.
+
 ## 0.7.0
 
 - The night sky has some 900 stars, down to magnitude 4.5, instead of the 47 brightest.

@@ -8,22 +8,27 @@ from datetime import datetime, timedelta
 import logging
 from typing import Any
 
+import aiohttp
+
 from homeassistant.components.weather import DOMAIN as WEATHER_DOMAIN, WeatherEntityFeature
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_LATITUDE, CONF_LOCATION, CONF_LONGITUDE, CONF_TIME_ZONE, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import PressureConverter
 
-from . import sun
+from . import sun, waves
 from .const import (
     AUTOMATIC,
     CONF_CURRENT,
     CONF_SKIN,
     CONF_SOLAR,
     CONF_STATION,
+    CONF_WAVES,
     CONF_WEATHER,
     CURRENT_REACH_KM,
     DEFAULT_SKIN,
@@ -74,6 +79,12 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.events: list[SkyEvent] = []
         self.pools: list[Turn] = []
         self.clouds: list[tuple[float, float]] = []
+        # The wave forecast is the one thing that is fetched, and only if it was asked for.
+        self.waves_on = bool(entry.options.get(CONF_WAVES))
+        self.waves: dict[str, Any] | None = None
+        self.waves_problem: str | None = None
+        self._waves_store: Store[dict[str, Any]] = Store(hass, 1, f"{DOMAIN}.waves.{entry.entry_id}")
+        self._waves_next = 0.0
         self._events_on: Any = None
         self._learned_on: Any = None
         self._forecast_at = 0.0
@@ -85,6 +96,11 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.sky.zone = self.zone
         self.station = await self._async_station(CONF_STATION, load_station, TIDE_REACH_KM)
         self.current_station = await self._async_station(CONF_CURRENT, load_current, CURRENT_REACH_KM)
+        if self.waves_on and (kept := await self._waves_store.async_load()):
+            # After a restart the last forecast is still good, unless it was for somewhere else.
+            if kept.get("for") == self._waves_for:
+                self.waves = kept["forecast"]
+                self._waves_next = kept["forecast"]["fetched"] + waves.EVERY
 
     async def _async_station(self, option: str, load: Callable[..., Any], reach: float) -> Any:
         """The station chosen, or the closest one if it is close enough."""
@@ -100,7 +116,36 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         now = dt_util.utcnow().timestamp()
         await self._async_read_clouds(now)
         await self._async_learn_solar(now)
+        if self.waves_on and now >= self._waves_next:
+            # Not waited for: everything else is ready at once.
+            self._waves_next = now + waves.RETRY
+            self.config_entry.async_create_background_task(self.hass, self._async_read_waves(now), f"{DOMAIN} waves")
         return await self.hass.async_add_executor_job(self._calculate, now, self._pressure(), self._cloud_now(now))
+
+    # -- the waves, if they were chosen ------------------------------------------------
+
+    @property
+    def _waves_for(self) -> list[float]:
+        return [round(self.latitude, 3), round(self.longitude, 3)]
+
+    async def _async_read_waves(self, now: float) -> None:
+        """A few times a day. If it fails the last forecast stays, and it is tried again."""
+        session = async_get_clientsession(self.hass)
+        try:
+            stretch = await self.hass.async_add_executor_job(waves.load_stretch, self.latitude, self.longitude)
+            if stretch is not None:
+                found = await waves.fetch_shore(session, *stretch, now)
+            else:
+                found = await waves.fetch_open_sea(session, self.latitude, self.longitude, now)
+        except (aiohttp.ClientError, TimeoutError, waves.WavesError, KeyError, TypeError, ValueError) as err:
+            _LOGGER.debug("No wave forecast: %s", err)
+            self.waves_problem = "unreachable"
+            return
+        self._waves_next = now + waves.EVERY
+        self.waves_problem = None if found else "inland"
+        self.waves = found
+        if found:
+            await self._waves_store.async_save({"for": self._waves_for, "forecast": found})
 
     # -- the weather, if one was chosen ------------------------------------------------
 
@@ -425,6 +470,16 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "moments": [[round(m.time), round(m.speed, 2), m.kind] for m in self.current.moments
                         if start <= m.time <= start + 576 * 600],
         }
+
+    def waves_card(self) -> dict[str, Any] | None:
+        """The wave forecast, along the shore where there is one for it."""
+        if not self.waves_on or self.waves_problem == "inland":
+            return None
+        now = dt_util.utcnow().timestamp()
+        kept = self.waves
+        if kept is None or kept["start"] + kept["step"] * (len(kept["spots"][0]["height"]) - 1) < now + 6 * 3600:
+            return {"spots": [], "problem": self.waves_problem, "waiting": self.waves_problem is None}
+        return dict(kept)
 
     def sky_card(self) -> dict[str, Any]:
         """Tonight's paths across the sky, and what is coming up."""

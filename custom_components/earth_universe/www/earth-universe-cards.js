@@ -1,5 +1,5 @@
-// Earth & Universe: the tide, current, sky, sunlight and sunburn cards. Everything they draw is
-// worked out by the integration on this server; the cards load nothing else.
+// Earth & Universe: the tide, current, wave, sky, sunlight and sunburn cards. Everything they draw
+// comes from the integration on this server; the cards load nothing else.
 const TYPE = 'earth_universe/card';
 const MINUTE = 60000;
 const HOUR = 3600;
@@ -93,8 +93,9 @@ const STYLE = `
 const COMPASS = { name: 'compass', default: true, selector: { boolean: {} } };
 const SHAPES = { name: 'constellations', default: 'touch', selector: { select: { mode: 'dropdown', options: [{ value: 'touch', label: 'When the sky is touched' }, { value: 'always', label: 'Always' }, { value: 'never', label: 'Never' }] } } };
 const PLACE = { name: 'place', selector: { config_entry: { integration: 'earth_universe' } } };
+const SPOT = { name: 'spot', selector: { select: { mode: 'dropdown', custom_value: true, options: ['Windansea', 'Marine Street', 'Children’s Pool', 'La Jolla Cove', 'La Jolla Shores', 'Scripps Pier', 'Sumner Canyon', 'Black’s Beach', 'Torrey Pines'] } } };
 const SUMMARY = { name: 'summary', selector: { boolean: {} } };
-const LABELS = { constellations: 'Constellations', title: 'Title (leave empty for none)', summary: 'Summary at the top', place: 'Place (home if empty)', events: 'How many coming events', compass: 'Turn the sky with the phone’s compass' };
+const LABELS = { spot: 'Start at this place (near home if empty)', constellations: 'Constellations', title: 'Title (leave empty for none)', summary: 'Summary at the top', place: 'Place (home if empty)', events: 'How many coming events', compass: 'Turn the sky with the phone’s compass' };
 const computeLabel = (s) => LABELS[s.name] || s.name;
 
 class EarthCard extends HTMLElement {
@@ -1318,11 +1319,279 @@ class BurnCard extends EarthCard {
   getCardSize() { return 9; }
 }
 
+// ---- Waves ---------------------------------------------------------------------
+const WINDS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+const wind = (deg) => WINDS[Math.round(deg / 22.5) % 16];
+
+class WaveCard extends EarthCard {
+  static card = 'waves';
+
+  static heading = 'Waves';
+
+  static nothing = 'Waves are off, or the sea is far away. The forecast is fetched from the internet, so it has to be turned on in the options of Earth & Universe.';
+
+  static getConfigForm() {
+    return { schema: [{ name: 'title', selector: { text: {} } }, SUMMARY, SPOT, PLACE], computeLabel };
+  }
+
+  disconnectedCallback() { super.disconnectedCallback(); clearTimeout(this._back); }
+
+  // A time stays long enough to look at the shore, and to touch a place on it.
+  _drag(chart, x, held, more) {
+    if (!this._data) return;
+    clearTimeout(this._back);
+    if (!chart) {
+      this._over = null;
+      this._back = setTimeout(() => { this._time = null; this._draw(); }, 6000);
+    } else if (chart === 'waves') {
+      this._time = x;
+      this._over = null;
+    } else {
+      this._over = this._nearest?.(x);
+      if (more?.down) this._down = this._over;
+    }
+    this._draw();
+  }
+
+  _tap(chart) {
+    if (chart !== 'shore' || this._down == null) return;
+    this._spot = this._down;
+    this._down = null;
+    this.shadowRoot.activeElement?.blur();
+    this._draw();
+  }
+
+  _key(event) {
+    const svg = event.target.closest?.('svg[data-drag=shore]');
+    const step = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[event.key];
+    if (!svg || !step || !this._data?.spots.length) return false;
+    this._spot = clamp(this._chosen(this._data) + step, 0, this._data.spots.length - 1);
+    this._draw();
+    return true;
+  }
+
+  // The place on the shore the curve is for: touched, written in the card, or near home.
+  _chosen(d) {
+    if (this._spot != null && this._spot < d.spots.length) return this._spot;
+    const plain = (v) => String(v || '').toLowerCase().replace(/[^a-z]/g, '');
+    const want = plain(this._config.spot);
+    const found = want ? d.spots.findIndex((s) => plain(s.name) === want) : -1;
+    return found < 0 ? d.here : found;
+  }
+
+  _named(d, i) {
+    if (d.spots[i].name) return d.spots[i].name;
+    if (d.spots.length < 2) return '';
+    const names = d.spots.map((s, j) => [s, j]).filter(([s]) => s.name);
+    const away = ([s]) => Math.hypot(s.at[0] - d.spots[i].at[0], s.at[1] - d.spots[i].at[1]);
+    const near = names.sort((a, b) => away(a) - away(b))[0];
+    if (!near) return 'This shore';
+    const feet = this._feet;
+    const far = away(near) / (feet ? 1609.34 : 1000);
+    return `${far < 0.95 ? far.toFixed(1) : far.toFixed(far < 9.5 ? 1 : 0)} ${feet ? 'mi' : 'km'} ${i > near[1] ? 'up' : 'down'} the coast from ${near[0].name}`;
+  }
+
+  get _feet() { return this._hass?.config?.unit_system?.length !== 'km'; }
+
+  _high(cm, digits = 1) { return `${this._feet ? (cm / 30.48).toFixed(digits) : (cm / 100).toFixed(1)} ${this._feet ? 'ft' : 'm'}`; }
+
+  // Smooth between the hours of the forecast.
+  _level(list, d, t) {
+    const x = clamp((t - d.start) / d.step, 0, list.length - 1);
+    const i = Math.min(list.length - 2, Math.floor(x));
+    const f = x - i;
+    const [p1, p2] = [list[i], list[i + 1]];
+    const p0 = i ? list[i - 1] : 2 * p1 - p2;
+    const p3 = i + 2 < list.length ? list[i + 2] : 2 * p2 - p1;
+    return Math.max(0, p1 + 0.5 * f * (p2 - p0 + f * (2 * p0 - 5 * p1 + 4 * p2 - p3 + f * (3 * (p1 - p2) + p3 - p0))));
+  }
+
+  // The hour closest to a time, for what cannot be in between: directions and periods.
+  _of(list, d, t) { return list[clamp(Math.round((t - d.start) / d.step), 0, list.length - 1)]; }
+
+  _span(d, now) {
+    const end = d.start + d.step * (d.spots[0].height.length - 1);
+    return [Math.max(d.start, now - 6 * HOUR), Math.min(end, now + 5 * DAY)];
+  }
+
+  _peak(d, spot, now) {
+    const end = this._span(d, now)[1];
+    let best = now;
+    for (let t = now; t <= end; t += HOUR / 2) if (this._level(spot.height, d, t) > this._level(spot.height, d, best)) best = t;
+    return best;
+  }
+
+  _when(t, now) {
+    const hour = this._format({ hour: 'numeric' })(t);
+    const day = this._day(t, now);
+    return `${day === 'Today' ? 'today' : day === 'Tomorrow' ? 'tomorrow' : day} at ${hour}`;
+  }
+
+  _summary(d, now) {
+    if (!d.spots.length) return ['mdi:waves', 'Waves', d.problem ? 'The forecast cannot be reached just now.' : 'Reading the forecast.'];
+    const i = this._chosen(d);
+    const spot = d.spots[i];
+    const t = this._peak(d, spot, now);
+    const [v, most] = [this._level(spot.height, d, now), this._level(spot.height, d, t)];
+    const end = this._span(d, now)[1];
+    const last = this._level(spot.height, d, end);
+    const day = this._day(t, now);
+    const on = day === 'Today' ? 'today' : day === 'Tomorrow' ? 'tomorrow' : `on ${day}`;
+    const grows = most > v * 1.4 && most - v > 40;
+    const title = grows ? `${most >= 240 ? 'Big' : 'Bigger'} waves ${on}` : v > last * 1.6 && v - last > 40 ? 'The waves are easing' : 'Little change in the waves';
+    const share = (this._level(spot.swell, d, t) / Math.max(1, most)) ** 2;
+    const kind = share > 0.6 ? 'Mostly swell from far away.' : share < 0.4 ? 'Mostly waves from winds nearby.' : '';
+    const name = spot.name ? ` at ${spot.name}` : '';
+    return ['mdi:waves', title, grows ? `From ${this._high(v)} now to ${this._high(most)}${name} ${this._when(t, now)}. ${kind}`
+      : `${this._high(v)} now${name}, and at most ${this._high(most)} ${this._when(t, now)}. ${kind}`];
+  }
+
+  _paint(d, W, now) {
+    if (!d.spots.length) return this._config.summary ? '' : `<div class="note">${d.problem ? 'The wave forecast cannot be reached just now. It will be tried again.' : 'Reading the wave forecast.'}</div>`;
+    const chosen = this._chosen(d);
+    const spot = d.spots[chosen];
+    const feet = this._feet;
+    const unit = feet ? 1 / 30.48 : 0.01;
+    const [t0, t1] = this._span(d, now);
+    const H = 276;
+    const [left, right, top, bottom] = [28, W - 8, 54, H - 74];
+    const x = (t) => left + ((t - t0) / (t1 - t0)) * (right - left);
+    const peak = this._peak(d, spot, now);
+    let most = 0;
+    for (let t = t0; t <= t1; t += HOUR) most = Math.max(most, this._level(spot.height, d, t) * unit);
+    const tick = [0.2, 0.5, 1, 2, 5, 10].find((s) => most / s <= 5) || 20;
+    const high = Math.max(feet ? 3 : 1, Math.ceil(most / tick) * tick);
+    const y = (v) => top + ((high - v) / high) * (bottom - top);
+    let s = '';
+    for (let v = 0; v <= high + 1e-6; v += tick) s += `<line class="${v ? 'grid' : 'axis'}" x1="${left}" x2="${right}" y1="${y(v)}" y2="${y(v)}"/><text x="${left - 6}" y="${y(v) + 4}" text-anchor="end">${v.toFixed(tick < 1 ? 1 : 0)}</text>`;
+    const curve = (list, a, b) => { const p = []; for (let t = a; t < b; t += HOUR / 2) p.push([x(t), y(this._level(list, d, t) * unit)]); p.push([x(b), y(this._level(list, d, b) * unit)]); return line(p); };
+    for (const [a, b, color] of [[t0, now, '#878787'], [now, t1, '#257de0']]) {
+      if (b <= a) continue;
+      const p = curve(spot.height, a, b);
+      s += `<path d="${p}L${x(b)} ${bottom}L${x(a)} ${bottom}Z" fill="${color}" opacity="0.2"/><path d="${p}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round"/>`;
+    }
+    s += `<path d="${curve(spot.swell, t0, t1)}" fill="none" stroke="#00a888" stroke-width="2" stroke-dasharray="5 3"/>`;
+    const edges = [t0];
+    for (let t = Math.ceil(t0 / 900) * 900; t < t1; t += 900) {
+      if (this._hourOf(t) !== 0) continue;
+      edges.push(t);
+      s += `<line x1="${x(t)}" x2="${x(t)}" y1="${top - 6}" y2="${bottom}" class="axis dash" opacity="0.6"/>`;
+    }
+    edges.push(t1);
+    const short = this._format({ weekday: 'short' });
+    for (let i = 0; i < edges.length - 1; i += 1) {
+      const [a, b] = [edges[i], edges[i + 1]];
+      if (x(b) - x(a) < 27) continue;
+      const middle = (a + b) / 2;
+      const cx = x(middle);
+      const t = Math.max(middle, now);
+      const today = this._day(middle, now) === 'Today' && x(b) - x(a) > 34;
+      s += `<text class="strong" x="${cx}" y="${bottom + 17}" text-anchor="middle">${html(today ? 'Today' : short(middle))}</text><text x="${cx}" y="${bottom + 31}" text-anchor="middle">${html(this._format({ day: 'numeric' })(middle))}</text>
+        <g transform="translate(${cx} ${bottom + 48}) rotate(${this._of(spot.from, d, t) + 180})"><path d="M0 -7.5L5 1.5L1.3 0.6V7.5H-1.3V0.6L-5 1.5Z" fill="var(--primary-text-color)" opacity="0.75"/></g>
+        <text x="${cx}" y="${bottom + 69}" text-anchor="middle">${this._of(spot.period, d, t)} s</text>`;
+    }
+    const nx = x(now);
+    const value = this._level(spot.height, d, now);
+    const top_ = this._level(spot.height, d, peak);
+    const px = this._time == null ? null : clamp(this._time, left, right);
+    const at = px == null ? now : t0 + ((px - left) / (right - left)) * (t1 - t0);
+    if (peak > now + 3 * HOUR && (px == null || Math.abs(px - x(peak)) > 34)) {
+      const cx = clamp(x(peak), left + 26, W - 28);
+      if (cx - nx > 60) s += `<circle cx="${x(peak)}" cy="${y(top_ * unit)}" r="3.5" fill="#257de0"/><text class="halo strong" x="${cx}" y="${y(top_ * unit) - 20}" text-anchor="middle">${html(`${short(peak)} ${this._format({ hour: 'numeric' })(peak)}`)}</text><text class="halo" x="${cx}" y="${y(top_ * unit) - 7}" text-anchor="middle">${this._high(top_)}</text>`;
+    }
+    s += `<line class="now" x1="${nx}" x2="${nx}" y1="22" y2="${bottom}"/><circle cx="${nx}" cy="${y(value * unit)}" r="5.5" fill="#f47230"/>${this._nowBox(nx, 3, now, W)}`;
+    let tip = d.spots.length > 1 ? 'Touch the curve for any time, and the shore below for any place.' : 'Touch the curve for any time.';
+    if (px != null) {
+      const v = this._level(spot.height, d, at);
+      s += `<line class="cursor" x1="${px}" x2="${px}" y1="${top - 6}" y2="${bottom}"/><circle cx="${px}" cy="${y(v * unit)}" r="4" fill="var(--primary-text-color)"/>`;
+      tip = html(`${this._format({ weekday: 'long' })(at)} ${this._clock(at)}: ${this._high(v)} from the ${wind(this._of(spot.from, d, at))}, every ${this._of(spot.period, d, at)} s. Swell ${this._high(this._level(spot.swell, d, at))}.`);
+    }
+    const name = this._named(d, chosen);
+    const days = Math.round((t1 - now) / DAY);
+    const source = d.source === 'scripps'
+      ? 'Forecast by CDIP, Scripps Institution of Oceanography, for water 30 to 50 ft deep. Heights are the average of the larger waves: some are bigger, and surf differs. Not for navigation.'
+      : 'Forecast by Open-Meteo.com for the open sea, from MeteoFrance, ECMWF, NOAA and DWD models. The surf at a beach differs. Not for navigation.';
+    return `${name ? `<h3 style="margin-top:0">${html(name)}</h3>` : ''}<div class="facts snug"><div><div class="label">Now, from the ${wind(this._of(spot.from, d, now))}</div><div class="value">${this._high(value)} every ${this._of(spot.period, d, now)} s</div></div>
+      <div><div class="label">Highest in ${days} days</div><div class="value">${html(`${short(peak)} ${this._format({ hour: 'numeric' })(peak)}`)}, ${this._high(top_)}</div></div></div>
+      <svg data-drag="waves" viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Wave height">${s}</svg>
+      <div class="legend"><span><i style="background:#257de0"></i>All waves</span><span><i style="background:repeating-linear-gradient(90deg,#00a888 0 5px,transparent 5px 8px)"></i>Swell from far away</span></div>
+      <div class="tip" style="margin-top:6px">${tip}</div>${d.shore.length ? this._shoreline(d, W, now, at, px == null, chosen, t0, t1, unit) : ''}<div class="note">${feet ? source : source.replace('30 to 50 ft', '10 to 15 m')}</div>`;
+  }
+
+  // The shore as seen from the land: the sea is up, and the bars stand where the waves are.
+  _shoreline(d, W, now, at, live, chosen, t0, t1, unit) {
+    const [first, last] = [d.shore[0], d.shore.at(-1)];
+    const turn = -Math.atan2(last[1] - first[1], last[0] - first[0]);
+    const spin = ([e, n]) => [e * Math.cos(turn) - n * Math.sin(turn), -(e * Math.sin(turn) + n * Math.cos(turn))];
+    const coast = d.shore.map(spin);
+    const [xs, ys] = [coast.map((p) => p[0]), coast.map((p) => p[1])];
+    const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+    const pad = 12;
+    const k = Math.min((W - 2 * pad) / (x1 - x0), 130 / Math.max(1, y1 - y0));
+    const side = (W - (x1 - x0) * k) / 2;
+    // The bars keep one scale through the days, so that they grow and shrink with the waves.
+    let most = 0;
+    for (const spot of d.spots) for (let i = 0; i < spot.height.length; i += 1) { const t = d.start + i * d.step; if (t > t0 - d.step && t < t1 + d.step) most = Math.max(most, spot.height[i]); }
+    const tall = 64 / Math.max(180, most);
+    const place = d.spots.map((spot) => { const [px, py] = spin(spot.at); return [side + (px - x0) * k, (py - y0) * k, spot]; });
+    const roof = 24 - Math.min(...place.map(([, py, spot]) => py - Math.max(...spot.height) * tall));
+    const dot = ([px, py]) => [side + (px - x0) * k, roof + (py - y0) * k];
+    const shape = line(coast.map(dot));
+    const ground = roof + (y1 - y0) * k;
+    // Names go under the shore, on as many rows as they need.
+    const rows = [];
+    const label = { 'Marine Street': 'Marine St', 'La Jolla Cove': 'Cove', 'La Jolla Shores': 'Shores', 'Scripps Pier': 'Pier', 'Sumner Canyon': 'Sumner Canyon', 'Black’s Beach': 'Black’s' };
+    const names = place.map(([px, py, spot], i) => ({ px, py: py + roof, spot, i })).filter((n) => n.spot.name || n.i === chosen);
+    for (const n of names) {
+      n.text = n.spot.name ? label[n.spot.name] || n.spot.name : '';
+      const half = Math.max(n.text.length * 3.2, 14) + 3;
+      n.x = clamp(n.px, half + 2, W - half - 2);
+      n.row = [0, 1, 2, 3].find((r) => (rows[r] ?? -1e9) <= n.x - half);
+      n.row ??= 3;
+      rows[n.row] = n.x + half;
+    }
+    const H = ground + 30 + 27 * rows.length + 4;
+    const color = (v) => { const f = clamp(v / 490, 0, 1); return `rgb(${[158, 202, 245].map((c, i) => Math.round(c + ([13, 71, 161][i] - c) * f)).join(',')})`; };
+    const over = this._over != null && this._over < d.spots.length ? this._over : null;
+    let s = `<path d="${shape}L${W} ${dot(coast.at(-1))[1]}V${H}H0V${dot(coast[0])[1]}Z" fill="#a89f86" opacity="0.28"/>`;
+    const wide = clamp((0.62 * (W - 2 * pad)) / d.spots.length, 2, 6);
+    place.forEach(([px, py, spot], i) => {
+      const v = this._level(spot.height, d, at);
+      const h = Math.max(1, v * tall);
+      const on = i === chosen || i === over;
+      s += `<rect x="${(px - wide / 2).toFixed(1)}" y="${(roof + py - h).toFixed(1)}" width="${wide.toFixed(1)}" height="${h.toFixed(1)}" rx="1.5" fill="${on ? '#f47230' : color(v)}"/>`;
+    });
+    s += `<path d="${shape}" fill="none" stroke="var(--secondary-text-color)" stroke-width="1.5" stroke-linejoin="round"/>`;
+    for (const n of names) {
+      const ty = ground + 26 + 27 * n.row;
+      s += `<path d="M${n.px} ${n.py + 3}L${n.px} ${ground + 8}L${n.x} ${ty - 11}" fill="none" stroke="var(--secondary-text-color)" opacity="0.45"/>`;
+    }
+    for (const n of names) {
+      const ty = ground + 26 + 27 * n.row;
+      s += `<circle cx="${n.px}" cy="${n.py}" r="3" fill="${n.i === chosen ? '#f47230' : 'var(--primary-text-color)'}" stroke="var(--card-background-color, #fff)" stroke-width="1.5"/>
+        <text class="halo strong" x="${n.x}" y="${ty}" text-anchor="middle">${html(n.text)}</text><text class="halo" x="${n.x}" y="${ty + 12}" text-anchor="middle">${this._high(this._level(n.spot.height, d, at), 0)}</text>`;
+    }
+    const bearing = (Math.atan2(last[0] - first[0], last[1] - first[1]) / RAD + 360) % 360;
+    const far = compass(bearing);
+    const near = compass(bearing + 180);
+    const cap = (v) => v[0].toUpperCase() + v.slice(1);
+    s += `<text x="8" y="14">← ${cap(near)}</text><text x="${W / 2}" y="14" text-anchor="middle">Open sea</text><text x="${W - 8}" y="14" text-anchor="end">${cap(far)} →</text>`;
+    this._nearest = (px) => place.reduce((best, p, i) => (Math.abs(p[0] - px) < Math.abs(place[best][0] - px) ? i : best), 0);
+    const day = this._day(at, now);
+    const title = live ? 'Along the shore now' : `Along the shore, ${day === 'Today' ? 'today' : day} ${this._clock(at)}`;
+    const tip = over == null ? 'Seen from the land. Tap a place for its forecast.' : `${cap(this._named(d, over))}: ${this._high(this._level(d.spots[over].height, d, at))}. Tap for its forecast.`;
+    return `<h3>${html(title)}</h3><svg data-drag="shore" tabindex="0" viewBox="0 0 ${W} ${H.toFixed(1)}" height="${H.toFixed(1)}" style="border-radius:12px;background:color-mix(in srgb, #257de0 8%, transparent);cursor:pointer" role="img" aria-label="Wave height along the shore. The arrow keys choose a place.">${s}</svg><div class="tip" style="margin-top:6px">${html(tip)}</div>`;
+  }
+
+  getCardSize() { return 11; }
+}
+
 for (const [type, element, name, description] of [
   ['earth-universe-tide-card', TideCard, 'Earth & Universe: Tides', 'The tide curve for the station nearest home'],
   ['earth-universe-current-card', CurrentCard, 'Earth & Universe: Tidal current', 'Flood, ebb and slack water at the nearest station'],
   ['earth-universe-sky-card', SkyCard, 'Earth & Universe: Night sky', 'Tonight’s Moon and planets, and what is coming up'],
   ['earth-universe-burn-card', BurnCard, 'Earth & Universe: Time to sunburn', 'How long each skin type can be in today’s sun'],
+  ['earth-universe-wave-card', WaveCard, 'Earth & Universe: Waves', 'The wave forecast, along the shore in California'],
   ['earth-universe-sun-card', SunCard, 'Earth & Universe: Sunlight', 'UV through the day and daylight through the year'],
 ]) {
   if (!customElements.get(type)) customElements.define(type, element);

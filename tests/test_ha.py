@@ -53,7 +53,7 @@ def weather(hass):
 async def test_setup_needs_no_answers(home):
     result = await home.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
     defaults = result["data_schema"]({})
-    assert defaults == {"station": "automatic", "current": "automatic", "skin": "2"}
+    assert defaults == {"station": "automatic", "current": "automatic", "waves": False, "skin": "2"}
     result = await home.config_entries.flow.async_configure(result["flow_id"], defaults)
     await home.async_block_till_done()
     assert result["type"] == "create_entry"

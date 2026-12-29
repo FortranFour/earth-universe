@@ -1,4 +1,4 @@
-"""Earth & Universe: tides, the night sky and sunlight, worked out at home."""
+"""Earth & Universe: tides, the night sky and sunlight, worked out at home, and waves if you like."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from homeassistant.const import EVENT_CORE_CONFIG_UPDATE, Platform
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
 from .const import DOMAIN, VERSION
@@ -29,6 +30,7 @@ CARDS: dict[str, Callable[[EarthCoordinator], Any]] = {
     "current": EarthCoordinator.current_card,
     "sky": EarthCoordinator.sky_card,
     "sun": EarthCoordinator.sun_card,
+    "waves": EarthCoordinator.waves_card,
 }
 
 
@@ -75,6 +77,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: EarthConfigEntry) -> bo
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 
+async def async_remove_entry(hass: HomeAssistant, entry: EarthConfigEntry) -> None:
+    """Leave nothing behind."""
+    await Store(hass, 1, f"{DOMAIN}.waves.{entry.entry_id}").async_remove()
+
+
 @websocket_api.websocket_command(
     {vol.Required("type"): f"{DOMAIN}/card", vol.Required("card"): vol.In(list(CARDS)), vol.Optional("place"): str}
 )
@@ -91,7 +98,7 @@ async def ws_card(
             data = await hass.async_add_executor_job(CARDS[msg["card"]], entry.runtime_data)
             if data is not None:
                 data |= {"zone": str(entry.runtime_data.zone), "home": entry.runtime_data.home,
-                         "waiting": entry.runtime_data.waiting}
+                         "waiting": bool(data.get("waiting")) or entry.runtime_data.waiting}
             connection.send_result(msg["id"], data)
             return
     connection.send_error(msg["id"], "not_ready", "Earth & Universe is not set up or running")

@@ -1,6 +1,6 @@
 # Earth & Universe
 
-Tides, the night sky and sunlight for Home Assistant, **calculated on your own server** from your home location. No account, no key, no cloud.
+Tides, the night sky and sunlight for Home Assistant, **calculated on your own server** from your home location. No account, no key, no cloud. Only the wave forecast is fetched, and only if you turn it on.
 
 ![The five cards in the evening, dark theme, with the week of tides and the month of the Moon open](docs/cards.png)
 
@@ -14,6 +14,7 @@ By day in a light theme, with the optional summary at the top of each card:
 | --- | --- |
 | **Tides** | The tide curve, highs and lows, from 6,125 stations in 127 countries. The closest one within 100 km is chosen for you. Also the week ahead, and very low tides in daylight, for tide pools. |
 | **Tidal currents** | When the water runs in, turns and runs out, and how fast, from 2,561 stations in US waters. The closest one within 25 km is chosen for you. |
+| **Waves** | The wave forecast for five days: height, swell, direction and period. In California also along 12 km of the shore nearest you, place by place. Off until you turn it on in the options, because it comes from the internet. |
 | **Night sky** | Where the Moon and planets are tonight and when they are up; the stars, with the constellations when you touch it; meteor showers, eclipses and close pairings seen from your home; a calendar of them all; five weeks of the Moon. |
 | **Sunlight** | The UV index and solar power under a clear sky, twilight, golden hour, and daylight through the year. |
 | **Solar panels** | What your panels will make today and tomorrow, for the Energy dashboard and as sensors. Choose their energy meter; nothing else to fill in. |
@@ -25,7 +26,7 @@ If you choose a weather entity, clouds are added to the night sky, UV and solar 
 
 1. In the Marketplace (HACS), add `https://github.com/FortranFour/earth-universe` as a custom repository of type *Integration*, download it and restart Home Assistant.
 2. *Settings → Devices & services → Add integration → Earth & Universe*. Everything is filled in from your home location; press *Submit*.
-3. Add the cards to a dashboard: *Earth & Universe: Tides*, *Tidal current*, *Night sky*, *Sunlight* and *Time to sunburn*.
+3. Add the cards to a dashboard: *Earth & Universe: Tides*, *Tidal current*, *Waves*, *Night sky*, *Sunlight* and *Time to sunburn*.
 
 ```yaml
 type: custom:earth-universe-tide-card   # or earth-universe-current-card, -sky-card, -sun-card, -burn-card
