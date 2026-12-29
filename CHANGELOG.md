@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0
+
+- A light map under the shore of the wave card, in California: lines of equal height on the land and of equal depth on the sea floor. It shows the canyons, points and shelves that make the waves differ from one beach to the next. The heights are NOAA's and come with the integration, so nothing more is fetched.
+- The wave card has names along the whole coast of California, not only around La Jolla: some 390 beaches, points and piers, most of them from the California Coastal Commission's list of public access. *Start at this place* in the card editor offers the ones on your stretch of shore. Where the names would overlap some are left out; their dots can still be tapped.
+- No line is drawn across the Golden Gate and harbor mouths, and a bay behind the shore, such as Carmel Bay from Pacific Grove, is water.
+
 ## 0.8.0
 
 - New: a wave card. The height of the waves for five days, how much of it is swell from far away, and the direction and period for each day. On the coast of California it also shows 12 km of shore from the land, with a bar for the waves at every second of Scripps' prediction sites, 200 m apart: touch the curve and the shore follows, tap the shore and the curve is for that place.

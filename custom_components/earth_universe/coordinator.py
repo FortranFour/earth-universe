@@ -100,7 +100,9 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # After a restart the last forecast is still good, unless it was for somewhere else.
             if kept.get("for") == self._waves_for:
                 self.waves = kept["forecast"]
-                self._waves_next = kept["forecast"]["fetched"] + waves.EVERY
+                # One from a version without the map is shown until the next is here.
+                if "relief" in self.waves or not self.waves["shore"]:
+                    self._waves_next = self.waves["fetched"] + waves.EVERY
 
     async def _async_station(self, option: str, load: Callable[..., Any], reach: float) -> Any:
         """The station chosen, or the closest one if it is close enough."""
@@ -135,6 +137,7 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             stretch = await self.hass.async_add_executor_job(waves.load_stretch, self.latitude, self.longitude)
             if stretch is not None:
                 found = await waves.fetch_shore(session, *stretch, now)
+                found["relief"] = await self.hass.async_add_executor_job(waves.relief, stretch[0])
             else:
                 found = await waves.fetch_open_sea(session, self.latitude, self.longitude, now)
         except (aiohttp.ClientError, TimeoutError, waves.WavesError, KeyError, TypeError, ValueError) as err:

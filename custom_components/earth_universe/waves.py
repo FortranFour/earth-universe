@@ -7,13 +7,16 @@ On the coast of California it comes from Scripps Institution of Oceanography (CD
 from __future__ import annotations
 
 import asyncio
+import base64
 from dataclasses import dataclass
 import gzip
+import json
 import math
 from pathlib import Path
 import re
 import struct
 from typing import Any
+import zlib
 
 import aiohttp
 
@@ -40,20 +43,10 @@ STRETCH, ROUND, STEP = 120, 20, 2
 AT_ONCE = 4
 # Waves longer than this many seconds come from far away: swell.
 SWELL_HERTZ = 0.1
+# The map under the shore: how far out and inland, and how far apart its points are, in meters. It
+# is kept in blocks of 200 rows of 0.001 degree, with columns of 0.00125 degree.
+RELIEF_REACH, RELIEF_STEP, BLOCK = 6200, 100, 200
 SCALARS = "waveTime waveHs waveTp waveDp".split()
-
-# Names for the shore, by the site in front of them.
-PLACES = {
-    "D0454": "Windansea",
-    "D0462": "Marine Street",
-    "D0474": "Children’s Pool",
-    "D0483": "La Jolla Cove",
-    "D0502": "La Jolla Shores",
-    "D0513": "Scripps Pier",
-    "D0522": "Sumner Canyon",
-    "D0538": "Black’s Beach",
-    "D0580": "Torrey Pines",
-}
 
 
 class WavesError(Exception):
@@ -67,6 +60,7 @@ class Site:
     label: str
     latitude: float
     longitude: float
+    name: str | None = None
 
 
 def _km(latitude: float, longitude: float, other_latitude: float, other_longitude: float) -> float:
@@ -80,7 +74,10 @@ def load_stretch(latitude: float, longitude: float) -> tuple[list[Site], int] | 
         return None
     with gzip.open(DATA / "shore.csv.gz", "rt", encoding="utf-8") as file:
         rows = [line.rstrip().split(",") for line in file]
-    sites = [Site(label, float(north), float(east)) for label, north, east in rows]
+    # Names for the shore, by the site in front of them.
+    lines = (DATA / "shore-names.csv").read_text(encoding="utf-8").splitlines()
+    names = dict(line.split(",", 1) for line in lines)
+    sites = [Site(label, float(north), float(east), names.get(label)) for label, north, east in rows]
     near = min(range(len(sites)), key=lambda i: _km(latitude, longitude, sites[i].latitude, sites[i].longitude))
     if _km(latitude, longitude, sites[near].latitude, sites[near].longitude) > SHORE_REACH_KM:
         return None
@@ -89,6 +86,66 @@ def load_stretch(latitude: float, longitude: float) -> tuple[list[Site], int] | 
     start = near + round((number - STRETCH / 2) / ROUND) * ROUND - number
     start = min(max(0, start), len(sites) - STRETCH - 1)
     return sites[start : start + STRETCH + 1], near - start
+
+
+def _heights(south: float, north: float) -> dict[int, tuple[int, int, bytes]]:
+    """The rows of the map between two latitudes: first column, how many, and a byte for each."""
+    raw = (DATA / "relief.bin").read_bytes()
+    size = struct.unpack_from("<I", raw)[0]
+    at = 4 + size
+    rows = {}
+    for first, west, wide, length in json.loads(raw[4:at]):
+        if first < north * 1000 + 1 and first + BLOCK > south * 1000 - 1:
+            steps = zlib.decompress(raw[at : at + length])
+            for i in range(BLOCK):
+                value, row = 0, bytearray(wide)
+                for j, step in enumerate(steps[i * wide : (i + 1) * wide]):
+                    value = row[j] = (value + step) & 255
+                rows[first + i] = (west, wide, bytes(row))
+        at += length
+    return rows
+
+
+def relief(stretch: list[Site]) -> dict[str, Any]:
+    """The height of the land and the depth of the sea around a stretch, turned as the card draws it.
+
+    Each byte is 128 + 3 times the square root of the meters above the sea, less below it, or 0
+    for nothing. Rows go from the open sea to the land, in meters from the middle of the stretch.
+    """
+    middle = stretch[len(stretch) // 2]
+    across = 111200 * math.cos(math.radians(middle.latitude))
+    flat = [((s.longitude - middle.longitude) * across, (s.latitude - middle.latitude) * 111200) for s in stretch]
+    turn = -math.atan2(flat[-1][1] - flat[0][1], flat[-1][0] - flat[0][0])
+    cos, sin = math.cos(turn), math.sin(turn)
+    xs = [e * cos - n * sin for e, n in flat]
+    ys = [-(e * sin + n * cos) for e, n in flat]
+    # A stretch that bends a lot is drawn smaller, with more on both sides.
+    side = max(900, (3.4 * (max(ys) - min(ys)) - (max(xs) - min(xs))) / 2)
+    x0, y0 = min(xs) - side, min(ys) - RELIEF_REACH
+    wide = round((max(xs) + side - x0) / RELIEF_STEP) + 1
+    high = round((max(ys) + RELIEF_REACH - y0) / RELIEF_STEP) + 1
+    corners = [
+        middle.latitude + (-x * sin - y * cos) / 111200
+        for x in (x0, x0 + wide * RELIEF_STEP) for y in (y0, y0 + high * RELIEF_STEP)
+    ]
+    rows = _heights(min(corners), max(corners))
+    out = bytearray(wide * high)
+    for j in range(high):
+        y = y0 + j * RELIEF_STEP
+        for i in range(wide):
+            x = x0 + i * RELIEF_STEP
+            up = (middle.latitude + (-x * sin - y * cos) / 111200) * 1000 - 0.5
+            along = (middle.longitude + (x * cos - y * sin) / across) * 800 - 0.5
+            r, c = math.floor(up), math.floor(along)
+            low, top = rows.get(r), rows.get(r + 1)
+            if not low or not top or not (0 <= c - low[0] < low[1] - 1 and 0 <= c - top[0] < top[1] - 1):
+                continue
+            a, b = low[2][c - low[0] : c - low[0] + 2]
+            d, e = top[2][c - top[0] : c - top[0] + 2]
+            if a and b and d and e:
+                f, g = along - c, up - r
+                out[j * wide + i] = round((a * (1 - f) + b * f) * (1 - g) + (d * (1 - f) + e * f) * g)
+    return {"x": round(x0), "y": round(y0), "step": RELIEF_STEP, "wide": wide, "heights": base64.b64encode(out).decode()}
 
 
 def read_dods(raw: bytes) -> dict[str, list[float]]:
@@ -148,7 +205,7 @@ async def fetch_shore(
     session: aiohttp.ClientSession, stretch: list[Site], home: int, now: float
 ) -> dict[str, Any]:
     """The forecast along one stretch of the shore of California."""
-    named = [i for i, site in enumerate(stretch) if site.label in PLACES]
+    named = [i for i, site in enumerate(stretch) if site.name]
     chosen = sorted({*range(0, len(stretch), STEP), *named})
     # The sites share their hours. A site can be missing for a while, so a few are tried.
     order = sorted(chosen, key=lambda i: abs(i - home))
@@ -199,7 +256,7 @@ async def fetch_shore(
 
     for spot in spots:
         site = stretch[spot["site"]]
-        spot["name"] = PLACES.get(site.label)
+        spot["name"] = site.name
         spot["at"] = flat(site)
     names = [i for i, spot in enumerate(spots) if spot["name"]]
     # The named place closest to home if there is one within 3 km, or else about where home is.

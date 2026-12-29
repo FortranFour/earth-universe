@@ -1,5 +1,8 @@
 """The wave forecast, with stand-ins for the services."""
+import base64
+import gzip
 import json
+import math
 import os
 import re
 import struct
@@ -96,6 +99,7 @@ async def test_along_the_shore(home, hass_ws_client, aioclient_mock):  # noqa: F
     assert got["spots"][got["here"]]["name"] in ("Scripps Pier", "Sumner Canyon")
     assert got["shore"][60] == [0, 0] and got["shore"][-1][1] > 5000 and got["shore"][0][0] < -2000
     assert not {"latitude", "longitude", "distance"} & set(got)
+    assert got["relief"]["heights"] and set(got["relief"]) == {"x", "y", "step", "wide", "heights"}
     asked = aioclient_mock.call_count
     assert asked == 1 + 63
 
@@ -151,3 +155,54 @@ async def test_far_from_the_sea(home, hass_ws_client, aioclient_mock, latitude, 
     await start(home, waves=True)
     await settle(home)
     assert await ask(home, hass_ws_client) is None
+
+
+def test_names_along_the_coast():
+    lines = (waves.DATA / "shore-names.csv").read_text(encoding="utf-8").splitlines()
+    names = [line.split(",", 1) for line in lines]
+    assert len(names) > 380 and len({label for label, _ in names}) == len(names)
+    with gzip.open(waves.DATA / "shore.csv.gz", "rt") as file:
+        order = {line.split(",")[0]: i for i, line in enumerate(file)}
+    at = [order[label] for label, _ in names]
+    assert at == sorted(at) and min(b - a for a, b in zip(at, at[1:], strict=False)) >= 6
+    # A name is not used twice on one stretch, so that a card can be asked for it.
+    for i, (_, name) in enumerate(names):
+        assert name and name not in [other for (_, other), j in zip(names, at, strict=True) if 0 < j - at[i] <= waves.STRETCH]
+    for latitude, longitude, want in ((36.95, -122.02, "Cowell"), (33.66, -118.0, "Huntington Pier"), (37.76, -122.51, "Ocean Beach")):
+        stretch, _ = waves.load_stretch(latitude, longitude)
+        assert want in [site.name for site in stretch]
+
+
+def test_the_map_under_the_shore():
+    stretch, _ = waves.load_stretch(32.876, -117.252)
+    got = waves.relief(stretch)
+    grid = base64.b64decode(got["heights"])
+    wide = got["wide"]
+    assert len(grid) % wide == 0 and len(grid) < 60000
+
+    def height(latitude, longitude):
+        """In meters, found the way the card turns it."""
+        middle = stretch[len(stretch) // 2]
+        across = 111200 * math.cos(math.radians(middle.latitude))
+        flat = [((s.longitude - middle.longitude) * across, (s.latitude - middle.latitude) * 111200) for s in stretch]
+        turn = -math.atan2(flat[-1][1] - flat[0][1], flat[-1][0] - flat[0][0])
+        e, n = (longitude - middle.longitude) * across, (latitude - middle.latitude) * 111200
+        x, y = e * math.cos(turn) - n * math.sin(turn), -(e * math.sin(turn) + n * math.cos(turn))
+        code = grid[round((y - got["y"]) / got["step"]) * wide + round((x - got["x"]) / got["step"])] - 128
+        return code * abs(code) / 9
+
+    # Mount Soledad, the mesa at Torrey Pines, Scripps Canyon, and the shelf north of it.
+    assert 180 < height(32.840, -117.252) < 260
+    assert 80 < height(32.890, -117.243) < 130
+    assert -190 < height(32.870, -117.2667) < -90
+    assert -40 < height(32.890, -117.262) < -10
+    # On the shore itself the land begins.
+    assert sorted(abs(height(site.latitude, site.longitude)) for site in stretch)[60] < 20
+
+
+@pytest.mark.parametrize("at", [(32.53, -117.12), (33.75, -118.2), (37.8, -122.48), (38.0, -123.0), (41.99, -124.21)])
+def test_there_is_a_map_everywhere(at):
+    got = waves.relief(waves.load_stretch(*at)[0])
+    grid = base64.b64decode(got["heights"])
+    assert sum(1 for code in grid if code) > len(grid) * 0.5
+    assert min(code for code in grid if code) < 118 and max(grid) > 134

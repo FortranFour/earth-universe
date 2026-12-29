@@ -1,0 +1,391 @@
+D0012,Border Field
+D0026,Tijuana River
+D0052,Imperial Beach
+D0110,Silver Strand
+D0170,Coronado Shores
+D0182,Coronado Beach
+D0192,Coronado Dog Beach
+D0262,Cabrillo Monument
+D0314,Sunset Cliffs
+D0350,Ocean Beach
+D0358,OB Dog Beach
+D0384,Mission Beach
+D0404,Pacific Beach
+D0416,Tourmaline
+D0432,Bird Rock
+D0454,Windansea
+D0462,Marine Street
+D0474,Children’s Pool
+D0483,La Jolla Cove
+D0502,La Jolla Shores
+D0513,Scripps Pier
+D0522,Sumner Canyon
+D0538,Black’s Beach
+D0580,Torrey Pines
+D0622,Del Mar
+D0638,Del Mar Dog Beach
+D0654,Fletcher Cove
+D0668,Cardiff
+D0690,San Elijo
+D0706,Swami’s
+D0722,Moonlight
+D0730,Stone Steps
+D0742,Beacon’s
+D0756,Grandview
+D0768,South Ponto
+D0784,South Carlsbad
+D0842,Tamarack
+D0856,Carlsbad
+D0876,South Oceanside
+D0906,Oceanside Pier
+D0922,Oceanside Harbor
+D1178,San Onofre
+D1210,Trestles
+OC018,San Clemente State Beach
+OC042,San Clemente Pier
+OC076,Poche
+OC102,Capistrano Beach
+OC122,Doheny
+OC152,Dana Point
+OC158,Strand Beach
+OC170,Salt Creek
+OC202,Thousand Steps
+OC212,West Street
+OC220,Aliso Beach
+OC236,Victoria Beach
+OC246,Wood’s Cove
+OC268,Main Beach
+OC278,Divers Cove
+OC286,Crescent Bay
+OC320,Reef Point
+OC334,Crystal Cove
+OC368,Little Corona
+OC376,Corona del Mar
+OC398,Balboa Pier
+OC426,Newport Pier
+OC444,West Newport
+OC462,Santa Ana River
+OC482,Huntington State Beach
+OC514,Huntington Pier
+OC548,HB Dog Beach
+OC594,Bolsa Chica
+OC610,Sunset Beach
+OC618,Surfside
+OC660,Seal Beach
+L0014,Alamitos Peninsula
+L0024,Belmont Shore
+L0036,Belmont Pier
+L0062,Long Beach
+L0212,Cabrillo Beach
+L0226,Point Fermin
+L0252,White Point
+L0288,Rancho Palos Verdes
+L0314,Sacred Cove
+L0326,Abalone Cove
+L0338,Terranea
+L0360,Point Vicente
+L0430,Bluff Cove
+L0454,Malaga Cove
+L0466,Torrance Beach
+L0482,Redondo Beach
+L0498,Redondo Pier
+L0528,Hermosa Pier
+L0554,Manhattan Pier
+L0578,El Porto
+L0592,El Segundo
+L0610,Dockweiler
+L0670,Venice Pier
+L0680,Venice Beach
+L0716,Santa Monica Pier
+L0738,Annenberg Beach House
+L0762,Will Rogers
+L0806,Topanga
+L0822,Las Tunas
+L0834,Big Rock
+L0870,La Costa Beach
+L0884,Carbon Beach
+L0896,Malibu Pier
+L0910,Malibu Lagoon
+L0934,Puerco
+L0954,Dan Blocker
+L0970,Latigo Shore
+L0992,Escondido Beach
+L1006,Paradise Cove
+L1036,Dume Cove
+L1056,Westward
+L1068,Zuma
+L1096,Broad Beach
+L1110,Lechuza
+L1118,El Matador
+L1130,La Piedra
+L1156,Nicholas Canyon
+L1174,Leo Carrillo
+VE018,County Line
+VE070,Sycamore Cove
+VE096,Thornhill Broome
+VE124,Point Mugu
+VE258,Ormond Beach
+VE268,Port Hueneme
+VE300,Silver Strand
+VE314,Hollywood Beach
+VE342,Oxnard Shores
+VE358,Mandalay
+VE400,Santa Clara River
+VE412,Harbor Cove
+VE422,Marina Park
+VE442,San Buenaventura
+VE454,Ventura Pier
+VE462,Surfer’s Point
+VE470,Ventura River
+VE504,Emma Wood
+VE542,Solimar
+VE554,Mondos
+VE568,Faria
+VE596,Hobson
+VE624,Punta Gorda
+VE634,Mussel Shoals
+VE646,La Conchita
+VE678,Rincon Point
+B0048,Carpinteria
+B0116,Loon Point
+B0134,Lookout Park
+B0162,Miramar Beach
+B0178,Butterfly Beach
+B0200,East Beach
+B0218,Stearns Wharf
+B0234,Leadbetter
+B0248,Thousand Steps
+B0266,Mesa Lane
+B0280,Arroyo Burro
+B0362,Goleta Beach
+B0376,Campus Point
+B0404,Isla Vista
+B0412,Coal Oil Point
+B0460,Haskell’s
+B0574,El Capitán
+B0616,Refugio
+B1086,Jalama
+B1412,Surf Beach
+B1686,Point Sal
+SL068,Pismo State Beach
+SL094,Pismo Pier
+SL106,Dinosaur Caves
+SL114,Shell Beach
+SL126,South Palisades
+SL148,Avila Beach
+SL160,Port San Luis
+SL168,Point San Luis
+SL276,Coon Creek
+SL290,Montaña de Oro
+SL346,Morro Rock
+SL368,Morro Strand
+SL400,Cayucos
+SL418,Estero Bluffs
+SL516,Lampton Cliffs
+SL524,Fiscalini Ranch
+SL534,Shamel Park
+SL544,Moonstone
+SL552,San Simeon Creek
+SL568,San Simeon Acres
+SL596,San Simeon Cove
+SL640,Elephant Seals
+SL656,Piedras Blancas
+SL694,Arroyo de la Cruz
+SL730,San Carpoforo
+SL742,Ragged Point
+MO086,Willow Creek
+MO100,Jade Cove
+MO108,Sand Dollar
+MO150,Mill Creek
+MO170,Limekiln
+MO292,McWay Cove
+MO384,Pfeiffer Beach
+MO450,Point Sur
+MO484,Hurricane Point
+MO494,Bixby Creek
+MO532,Garrapata
+MO550,Soberanes Point
+MO574,Malpaso
+MO610,Point Lobos
+MO624,Monastery Beach
+MO634,Carmel River
+MO646,Carmel Beach
+MO656,Stillwater Cove
+MO672,Lone Cypress
+MO688,Fanshell
+MO706,Point Joe
+MO722,Asilomar
+MO730,Point Pinos
+MO740,Lovers Point
+MO756,San Carlos
+MO774,Del Monte
+MO780,Seaside
+MO812,Fort Ord Dunes
+MO834,Marina
+MO876,Salinas River
+MO898,Moss Landing
+MO912,Zmudowski
+SC010,Palm Beach
+SC028,Sunset
+SC050,Manresa
+SC064,Seascape
+SC078,Rio del Mar
+SC084,Seacliff
+SC094,New Brighton
+SC102,Capitola
+SC116,Pleasure Point
+SC126,Sunny Cove
+SC136,Seabright
+SC142,Cowell
+SC150,Lighthouse Field
+SC156,Mitchell’s Cove
+SC164,Natural Bridges
+SC196,Three Mile
+SC202,Four Mile
+SC224,Laguna Creek
+SC234,Yellow Bank
+SC244,Bonny Doon
+SC252,Davenport
+SC266,Davenport Landing
+SC278,Scott Creek
+SC308,Greyhound Rock
+SC318,Waddell Creek
+SM008,Cove Beach
+SM064,Gazos Creek
+SM082,Pigeon Point
+SM114,Bean Hollow
+SM122,Pebble Beach
+SM140,Pescadero
+SM160,Pomponio
+SM174,San Gregorio
+SM246,Arroyo Cañada Verde
+SM252,Redondo Overlook
+SM266,Francis Beach
+SM278,Dunes Beach
+SM286,Surfer’s Beach
+SM320,Seal Cove
+SM332,Point Montara
+SM338,Montara
+SM350,Gray Whale Cove
+SM362,Devil’s Slide
+SM382,Linda Mar
+SM390,Rockaway
+SM398,Mori Point
+SM404,Pacifica Pier
+SM416,Pacific Manor
+SM422,Mussel Rock
+SM440,Thornton
+SF004,Fort Funston
+SF014,Sloat Blvd
+SF028,Ocean Beach
+SF040,Cliff House
+SF048,Lands End
+SF058,Baker Beach
+SF070,Fort Point
+SF084,Crissy Field
+MA010,Kirby Cove
+MA024,Black Sand
+MA038,Point Bonita
+MA046,Rodeo Beach
+MA058,Tennessee Cove
+MA078,Muir Beach
+MA094,Slide Ranch
+MA116,Red Rock
+MA124,Stinson
+MA134,Seadrift
+MA144,Bolinas
+MA158,Agate Beach
+MA256,Sculptured Beach
+MA278,Limantour
+MA310,Drakes Beach
+MA374,Point Reyes
+MA408,South Beach
+MA426,North Beach
+MA472,Kehoe
+MA494,McClures
+MA530,Tomales Point
+MA550,Lawson’s Landing
+MA560,Dillon Beach
+SN010,Pinnacle Gulch
+SN022,Doran
+SN040,Bodega Head
+SN082,Salmon Creek
+SN094,Schoolhouse
+SN104,Gleason
+SN116,Wright’s
+SN126,Shell Beach
+SN146,Goat Rock
+SN154,Russian River
+SN176,Russian Gulch
+SN228,Fort Ross
+SN258,Timber Cove
+SN278,Stillwater Cove
+SN286,Ocean Cove
+SN298,Gerstle Cove
+SN318,Stump Beach
+SN328,Fisk Mill
+SN348,Horseshoe Point
+SN458,Stengel
+SN504,Gualala Point
+M0024,Cook’s Beach
+M0036,Fish Rock
+M0098,Hearn Gulch
+M0112,Bowling Ball
+M0122,Moat Creek
+M0148,Arena Cove
+M0188,Point Arena
+M0216,Manchester
+M0228,Alder Creek
+M0314,Greenwood
+M0370,Navarro
+M0408,Albion River
+M0422,Dark Gulch
+M0450,Van Damme
+M0480,Big River
+M0492,Mendocino Headlands
+M0520,Russian Gulch
+M0546,Point Cabrillo
+M0564,Caspar
+M0580,Jug Handle
+M0602,Belinda Point
+M0620,Hare Creek
+M0632,Noyo
+M0654,Glass Beach
+M0660,Pudding Creek
+M0684,Laguna Point
+M0710,Ten Mile
+M0730,Seaside Creek
+M0778,Chadbourne Gulch
+M0796,Westport
+M0820,Westport-Union Landing
+M0988,Bear Harbor
+M1010,Needle Rock
+HU024,Shelter Cove
+HU048,Black Sands
+HU218,Punta Gorda
+HU246,Mattole
+HU418,Centerville
+HU518,South Spit
+HU582,Samoa
+HU596,Manila Dunes
+HU646,Mad River
+HU684,Clam Beach
+HU694,Little River
+HU702,Moonstone
+HU716,Baker Beach
+HU734,Trinidad Head
+HU742,College Cove
+HU824,Big Lagoon
+HU858,Dry Lagoon
+HU878,Stone Lagoon
+HU894,Redwood Creek
+HU958,Gold Bluffs
+DN088,Wilson Creek
+DN152,Enderts
+DN182,Crescent Beach
+DN200,Battery Point
+DN212,Pebble Beach
+DN242,Point St. George
+DN296,Kellogg
+DN340,Smith River
+DN370,Pelican
