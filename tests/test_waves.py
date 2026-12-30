@@ -16,7 +16,7 @@ from custom_components.earth_universe import waves
 from custom_components.earth_universe.const import DOMAIN
 
 from .test_ha import home, start  # noqa: F401
-from .wave_answers import dods, height, open_meteo
+from .wave_answers import dods, height, open_meteo, was
 
 SCRIPPS = re.compile(r"^https://thredds\.cdip\.ucsd\.edu/.*")
 OPEN = re.compile(r"^https://marine-api\.open-meteo\.com/.*")
@@ -24,7 +24,7 @@ OPEN = re.compile(r"^https://marine-api\.open-meteo\.com/.*")
 
 def scripps(mock, missing=(), broken=(), down=False):
     async def answer(method, url, data):
-        label = re.search(r"alongshore/(\w+)_forecast", str(url))[1]
+        label = re.search(r"alongshore/(\w+)_(?:forecast|nowcast)", str(url))[1]
         if down or label in missing:
             return AiohttpClientMockResponse(method, url, status=404 if not down else 503)
         raw = dods(url, dt_util.utcnow().timestamp())
@@ -33,9 +33,9 @@ def scripps(mock, missing=(), broken=(), down=False):
     mock.get(SCRIPPS, side_effect=answer)
 
 
-async def ask(hass, ws):
+async def ask(hass, ws, **more):
     client = await ws(hass)
-    await client.send_json({"id": 1, "type": f"{DOMAIN}/card", "card": "waves"})
+    await client.send_json({"id": 1, "type": f"{DOMAIN}/card", "card": "waves", **more})
     answer = await client.receive_json()
     assert answer["success"], answer
     return answer["result"]
@@ -100,13 +100,117 @@ async def test_along_the_shore(home, hass_ws_client, aioclient_mock):  # noqa: F
     assert got["shore"][60] == [0, 0] and got["shore"][-1][1] > 5000 and got["shore"][0][0] < -2000
     assert not {"latitude", "longitude", "distance"} & set(got)
     assert got["relief"]["heights"] and set(got["relief"]) == {"x", "y", "step", "wide", "heights"}
+    # The hours of the forecast and 63 places, then how many estimates there are, until when, and the same places.
+    # The missing place is tried a second time, and the damaged one.
     asked = aioclient_mock.call_count
-    assert asked == 1 + 63
+    assert asked == 1 + 63 + 2 + 63 + 2
+    seen = got["seen"]
+    last = seen["start"] + (len(seen["height"][0]) - 1) * seen["step"]
+    assert now - 2 * 3600 - 60 < last <= now and seen["last"][0] == [last, 13, 291]
+    at = got["spots"].index(pier)
+    assert seen["height"][at][-1] == pytest.approx(was(513, last) * 100, abs=0.6)
 
     # A restart uses the same forecast, and the next one is fetched six hours after the last.
     assert await home.config_entries.async_reload(entry.entry_id)
     await settle(home)
     assert aioclient_mock.call_count == asked and (await ask(home, hass_ws_client))["spots"]
+
+
+def unpack(text, wide):
+    raw = base64.b64decode(text)
+    flat = [None if v == 65535 else v for v in struct.unpack(f"<{len(raw) // 2}H", raw)]
+    return [flat[i : i + wide] for i in range(0, len(flat), wide)]
+
+
+async def test_looking_back(home, hass_ws_client, aioclient_mock, freezer, hass_storage):  # noqa: F811
+    """Each forecast is kept as it was, and compared with what the waves were."""
+    scripps(aioclient_mock)
+    entry = await start(home, waves=True)
+    await settle(home)
+    log = entry.runtime_data.wave_log
+    assert len(log.runs) == 1
+    kept = entry.runtime_data.waves
+    labels = [f"D0{460 + spot['site']}" for spot in kept["spots"]]
+    now = dt_util.utcnow().timestamp()
+    # Three weeks of forecasts before that, four a day, each worse the farther ahead.
+    for i in range(1, 84):
+        at = kept["fetched"] - i * 21600
+        first = int(at // 10800 - 3) * 10800
+        times = [first + n * 10800 for n in range(45)]
+        spots = [{"height": [round(100 * was(int(label[1:]), t) * (1 - 0.1 * max(0, t - at) / 86400)) for t in times]} for label in labels]
+        assert log.add_run({"fetched": at, "start": first, "step": 10800, "spots": spots}, labels)
+    assert not log.add_run({"fetched": kept["fetched"]}, labels)
+    short, whole = (await ask(home, hass_ws_client))["past"], await ask(home, hass_ws_client, past=True)
+    if folder := os.environ.get("CARD_DATA"):
+        json.dump(whole, open(f"{folder}/past.json", "w"))
+    past, wide = whole["past"], len(whole["spots"])
+    assert short["count"] == 14 * 8 and past["count"] == 90 * 8 and past["step"] == 10800
+    assert short["start"] + short["count"] * 10800 == past["start"] + past["count"] * 10800
+    seen = unpack(past["seen"], wide)
+    pier = next(i for i, spot in enumerate(whole["spots"]) if spot["name"] == "Scripps Pier")
+    ahead = {days: unpack(past["ahead"][str(days)], wide) for days in (1, 2, 3)}
+    for n in (0, 300, past["count"] - 1):
+        assert seen[n][pier] == pytest.approx(100 * was(513, past["start"] + n * 10800), abs=0.6)
+    for days, rows in ahead.items():
+        # Nothing before the first was kept, and then what was said that many days before or up to six hours earlier.
+        assert rows[0][pier] is None and rows[-1][pier] is not None
+        for n in range(past["count"] - 80, past["count"]):
+            assert 1 - 0.1 * (days + 0.26) - 0.02 < rows[n][pier] / seen[n][pier] < 1 - 0.1 * days + 0.02
+    assert unpack(short["ahead"]["2"], wide)[-1] == ahead[2][-1]
+    # The next estimates are asked for two hours later, from a little before the last.
+    aioclient_mock.clear_requests()
+    scripps(aioclient_mock)
+    freezer.tick(2 * 3600 + 60)
+    await entry.runtime_data.async_refresh()
+    await settle(home)
+    asked = [str(call[1]) for call in aioclient_mock.mock_calls]
+    assert len(asked) == 2 + 63 and all("_nowcast" in url for url in asked)
+    one = re.search(r"waveHs\[(\d+):1:(\d+)\]", asked[-1])
+    assert int(one[2]) - int(one[1]) == 8
+    # A restart keeps it all, and more than three months are not kept.
+    assert await home.config_entries.async_reload(entry.entry_id)
+    await settle(home)
+    again = entry.runtime_data.wave_log
+    assert again is not log and again.seen == log.seen and again.start == log.start and len(again.runs) >= 1
+    log.trim(now + 95 * 86400)
+    assert log.runs == [] and log.start >= now + 4 * 86400 - 3600 or not log.seen
+    # A log for other places is not used, nor a damaged one.
+    other = type(log)(["D0001"])
+    other.load(again.keep_seen(), again.keep_runs())
+    assert not other.seen and not other.runs
+    same = type(log)(again.labels)
+    same.load(again.keep_seen() | {"seen": "?"}, {"labels": again.labels, "runs": [{"at": 1}]})
+    assert not same.seen and not same.runs
+    # Removing it leaves nothing behind.
+    assert any("wave_runs" in key for key in hass_storage)
+    await home.config_entries.async_remove(entry.entry_id)
+    await settle(home)
+    assert not [key for key in hass_storage if "wave" in key]
+
+
+async def test_estimates_out_of_reach(home, hass_ws_client, aioclient_mock, freezer):  # noqa: F811
+    """Without estimates there is still the forecast, called one."""
+    async def answer(method, url, data):
+        if "_nowcast" in str(url):
+            return AiohttpClientMockResponse(method, url, status=503)
+        return AiohttpClientMockResponse(method, url, response=dods(url, dt_util.utcnow().timestamp()))
+
+    aioclient_mock.get(SCRIPPS, side_effect=answer)
+    entry = await start(home, waves=True)
+    await settle(home)
+    got = await ask(home, hass_ws_client)
+    assert len(got["spots"]) == 63 and got["seen"] is None and got["past"] is None
+    assert len(entry.runtime_data.wave_log.runs) == 1
+    # Later they are there, and when they stop they are not taken for now.
+    aioclient_mock.clear_requests()
+    scripps(aioclient_mock)
+    freezer.tick(1900)
+    await entry.runtime_data.async_refresh()
+    await settle(home)
+    assert entry.runtime_data.waves_card()["seen"]
+    freezer.tick(8 * 3600)
+    late = entry.runtime_data.waves_card()
+    assert late["seen"] is None and late["past"]
 
 
 async def test_out_of_reach(home, hass_ws_client, aioclient_mock, freezer):  # noqa: F811
@@ -129,7 +233,7 @@ async def test_out_of_reach(home, hass_ws_client, aioclient_mock, freezer):  # n
     freezer.tick(6 * 3600 + 60)
     await entry.runtime_data.async_refresh()
     await settle(home)
-    assert aioclient_mock.call_count == 3 and entry.runtime_data.waves_card()["spots"]
+    assert aioclient_mock.call_count == 3 + 4 and entry.runtime_data.waves_card()["spots"]
     freezer.tick(6 * 86400)
     assert entry.runtime_data.waves_card()["spots"] == []
     assert await home.config_entries.async_unload(entry.entry_id)

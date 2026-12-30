@@ -79,12 +79,13 @@ async def async_unload_entry(hass: HomeAssistant, entry: EarthConfigEntry) -> bo
 
 async def async_remove_entry(hass: HomeAssistant, entry: EarthConfigEntry) -> None:
     """Leave nothing behind."""
-    for name in ("waves", "sea"):
+    for name in ("waves", "wave_seen", "wave_runs", "sea"):
         await Store(hass, 1, f"{DOMAIN}.{name}.{entry.entry_id}").async_remove()
 
 
 @websocket_api.websocket_command(
-    {vol.Required("type"): f"{DOMAIN}/card", vol.Required("card"): vol.In(list(CARDS)), vol.Optional("place"): str}
+    {vol.Required("type"): f"{DOMAIN}/card", vol.Required("card"): vol.In(list(CARDS)), vol.Optional("place"): str,
+     vol.Optional("past"): bool}
 )
 @websocket_api.async_response
 async def ws_card(
@@ -96,7 +97,9 @@ async def ws_card(
     entries.sort(key=lambda entry: not entry.runtime_data.home)
     for entry in entries:
         if msg.get("place") in (None, "", entry.entry_id):
-            data = await hass.async_add_executor_job(CARDS[msg["card"]], entry.runtime_data)
+            # A wave card asks for the whole record when someone looks back.
+            more = (True,) if msg.get("past") and msg["card"] == "waves" else ()
+            data = await hass.async_add_executor_job(CARDS[msg["card"]], entry.runtime_data, *more)
             if data is not None:
                 data |= {"zone": str(entry.runtime_data.zone), "home": entry.runtime_data.home,
                          "waiting": bool(data.get("waiting")) or entry.runtime_data.waiting}

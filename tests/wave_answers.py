@@ -35,6 +35,8 @@ def height(site, hours):
 def dods(url, now, count=80):
     """What the OPeNDAP server sends for one site."""
     path, want = str(url).split("?")
+    if "_nowcast" in path:
+        return seen(path, want, now)
     site = int(re.search(r"/[A-Z]+(\d+)_forecast", path)[1])
     start = (now - 90 * 3600) // 10800 * 10800
     times = [int(start + i * 10800) for i in range(count)]
@@ -46,7 +48,6 @@ def dods(url, now, count=80):
     whole = sum(shape) * 0.0078
     arrays = {"waveTime": ("Int32", [times[i] for i in part])}
     if cut:
-        n = len(part)
         arrays |= {
             "waveHs": ("Float32", [hs[i] for i in part]),
             "waveTp": ("Float32", [14.0 if times[i] < now + 70 * 3600 else 9.0 for i in part]),
@@ -54,8 +55,35 @@ def dods(url, now, count=80):
             "waveFrequency": ("Float32", FREQUENCY), "waveBandwidth": ("Float32", [0.0078] * 28),
             "waveEnergyDensity": ("Float32", [v / whole * (hs[i] / 4) ** 2 for i in part for v in shape]),
         }
+    return _answer(arrays)
+
+
+# As many hours as Scripps had on December 30, 2026.
+SEEN = 15328
+
+
+def was(site, t):
+    """Meters at a time in the past."""
+    return height(site, 0) * (1 + 0.4 * math.sin(t / 86400 * 1.7) + 0.1 * math.sin(t / 7000))
+
+
+def seen(path, want, now):
+    """The estimates until an hour ago, one for every hour."""
+    if ".dds" in path:
+        return f"Dataset {{\n    Int32 waveTime[waveTime = {SEEN}];\n}} cdip/x.nc;\n".encode()
+    site = int(re.search(r"/[A-Z]+(\d+)_nowcast", path)[1])
+    start = int(now // 3600 - SEEN) * 3600
+    arrays = {}
+    for name, a, b in re.findall(r"(\w+)\[(\d+):1:(\d+)\]", want):
+        times = [start + i * 3600 for i in range(int(a), int(b) + 1)]
+        arrays[name] = ("Int32", times) if name == "waveTime" else (
+            "Float32", [{"waveHs": was(site, t), "waveTp": 13.3, "waveDp": 291.4}[name] for t in times])
+    return _answer(arrays)
+
+
+def _answer(arrays):
     head = "Dataset {\n" + "".join(
-        f"    Structure {{\n        {kind} {name}[waveTime = {n}][waveFrequency = 28];\n    }} {name};\n"
+        f"    Structure {{\n        {kind} {name}[waveTime = {len(v) // 28}][waveFrequency = 28];\n    }} {name};\n"
         if name == "waveEnergyDensity" else f"    {kind} {name}[x = {len(v)}];\n" for name, (kind, v) in arrays.items()
     ) + "} cdip/x.nc;\n"
     body = b"".join(struct.pack(f">II{len(v)}{'i' if kind == 'Int32' else 'f'}", len(v), len(v), *v) for kind, v in arrays.values())

@@ -1,7 +1,9 @@
-"""The wave forecast: the one part that is fetched, not worked out here. Off unless chosen.
+"""The waves, now and to come: they are fetched, not worked out here. Off unless chosen.
 
 On the coast of California it comes from Scripps Institution of Oceanography (CDIP), every
-200 m along the shore, in 10 to 15 m of water. Elsewhere it is Open-Meteo's, for the open sea.
+200 m along the shore, in 10 to 15 m of water. There is also an estimate of what the waves were
+until an hour or two ago, from the same model with what buoys measured. Elsewhere there is only a
+forecast, Open-Meteo's, for the open sea.
 """
 
 from __future__ import annotations
@@ -21,9 +23,10 @@ import zlib
 import aiohttp
 
 from .const import VERSION
+from .wave_log import WaveLog
 
 DATA = Path(__file__).parent / "data"
-MODEL = "https://thredds.cdip.ucsd.edu/thredds/dodsC/cdip/model/MOP_alongshore/{site}_forecast.nc.dods?{want}"
+MODEL = "https://thredds.cdip.ucsd.edu/thredds/dodsC/cdip/model/MOP_alongshore/{site}_{kind}.nc.{form}?{want}"
 OPEN_SEA = "https://marine-api.open-meteo.com/v1/marine"
 HEADERS = {"User-Agent": f"EarthUniverse/{VERSION} (Home Assistant; +https://github.com/FortranFour/earth-universe)"}
 
@@ -31,6 +34,8 @@ HOUR = 3600
 # How long a forecast is used before the next is asked for, and after a failure.
 EVERY = 6 * HOUR
 RETRY = HOUR / 2
+# Scripps makes a new estimate every hour.
+SEEN_EVERY = 2 * HOUR
 # Kept before now, and shown ahead.
 BEHIND = 9 * HOUR
 AHEAD = 126 * HOUR
@@ -174,11 +179,21 @@ async def get(session: aiohttp.ClientSession, url: str, **more: Any) -> aiohttp.
     return answer
 
 
-async def _dods(session: aiohttp.ClientSession, site: str, want: str) -> dict[str, list[float]]:
+async def _ask(session: aiohttp.ClientSession, site: str, want: str, kind: str, form: str) -> bytes:
     from yarl import URL
 
     # The brackets have to arrive as they are.
-    return read_dods(await (await get(session, URL(MODEL.format(site=site, want=want), encoded=True))).read())
+    url = URL(MODEL.format(site=site, want=want, kind=kind, form=form), encoded=True)
+    return await (await get(session, url)).read()
+
+
+async def _dods(session: aiohttp.ClientSession, site: str, want: str, kind: str = "forecast") -> dict[str, list[float]]:
+    return read_dods(await _ask(session, site, want, kind, "dods"))
+
+
+def places(stretch: list[Site]) -> list[int]:
+    """The sites that are shown: every second one, and those with a name."""
+    return sorted({*range(0, len(stretch), STEP), *(i for i, site in enumerate(stretch) if site.name)})
 
 
 def _spot(found: dict[str, list[float]]) -> dict[str, Any]:
@@ -206,8 +221,7 @@ async def fetch_shore(
     session: aiohttp.ClientSession, stretch: list[Site], home: int, now: float
 ) -> dict[str, Any]:
     """The forecast along one stretch of the shore of California."""
-    named = [i for i, site in enumerate(stretch) if site.name]
-    chosen = sorted({*range(0, len(stretch), STEP), *named})
+    chosen = places(stretch)
     # The sites share their hours. A site can be missing for a while, so a few are tried.
     order = sorted(chosen, key=lambda i: abs(i - home))
     times: list[float] = []
@@ -269,6 +283,43 @@ async def fetch_shore(
         "step": round(times[1] - times[0]), "spots": spots, "here": here,
         "shore": [flat(site) for site in stretch],
     }
+
+
+async def fetch_seen(session: aiohttp.ClientSession, log: WaveLog, home: str, now: float) -> int:
+    """What the waves were, from the last that is known until now. Returns for how many places."""
+    # The estimates since the spring of 2025 are in one file for each site, that grows by the hour.
+    order = [home, *log.labels] if home in log.labels else log.labels
+    for label in order[:4]:
+        try:
+            shape = (await _ask(session, label, "waveTime", "nowcast", "dds")).decode("ascii", "replace")
+            count = int(re.search(r"waveTime = (\d+)", shape)[1])
+            end = int((await _dods(session, label, f"waveTime[{count - 1}:1:{count - 1}]", "nowcast"))["waveTime"][0])
+            break
+        except (aiohttp.ClientError, TimeoutError, WavesError, KeyError, IndexError, TypeError):
+            continue
+    else:
+        raise WavesError("Scripps' estimates cannot be reached")
+    if end < now - 90 * 24 * HOUR or end > now + HOUR:
+        raise WavesError("Scripps' estimates are out of date")
+    gate = asyncio.Semaphore(AT_ONCE)
+
+    async def one(place: int, label: str) -> bool:
+        async with gate:
+            first = min(count - 1, max(0, count - 1 - (end - log.since(place, now)) // HOUR))
+            # A site can be a few hours behind the others.
+            for late in (0, 3):
+                last = count - 1 - late
+                part = f"[{min(first, last)}:1:{last}]"
+                want = f"waveTime{part},waveHs{part},waveTp[{last}:1:{last}],waveDp[{last}:1:{last}]"
+                try:
+                    found = await _dods(session, label, want, "nowcast")
+                    log.add_seen(place, found["waveTime"], found["waveHs"], found["waveTp"][0], found["waveDp"][0])
+                    return True
+                except (aiohttp.ClientError, TimeoutError, WavesError, KeyError, IndexError, ValueError):
+                    continue
+        return False
+
+    return sum(await asyncio.gather(*(one(place, label) for place, label in enumerate(log.labels))))
 
 
 async def fetch_open_sea(

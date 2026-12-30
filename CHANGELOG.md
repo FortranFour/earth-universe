@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.0
+
+- The wave card, in California, no longer passes a forecast off as a reading. What the waves are now is Scripps' estimate from buoys, with its time, and so is the gray part of the curve. The rest is called a forecast, also in the summary and along the shore. Elsewhere, where there are no estimates, everything is called a forecast.
+- New: **Look back** on the wave card. Go through the last three months with the slider and see what the waves were, along the whole shore, beside what was forecast one, two or three days before. Scripps keeps only its latest forecast, so each one is now kept on your server from this version on. After ten days the card also says how far off they were on average.
+- The estimates are fetched every two hours, the three months before at the first start. The record takes a few megabytes, and is removed with the integration.
+
 ## 0.10.1
 
 - A sensor for whether the water is *Warming*, *Steady* or *Cooling* over the next two to three days, with the water temperature forecast on. Less than 1 °F counts as steady, as the forecast is often off by that much.

@@ -42,6 +42,7 @@ from .currents import EBB, FLOOD, SLACK, CurrentModel, CurrentStation, load_curr
 from .sky import FAINT_PLANETS, PLANETS, Event as SkyEvent, Sky
 from .solar import LEARN_DAYS, Panels
 from .tides import Station, TideModel, Turn, load_station
+from .wave_log import LONG, SHORT, WaveLog
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -85,8 +86,14 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.waves_on = bool(entry.options.get(CONF_WAVES))
         self.waves: dict[str, Any] | None = None
         self.waves_problem: str | None = None
+        self._stretch: tuple[list[waves.Site], int] | None = None
         self._waves_store: Store[dict[str, Any]] = Store(hass, 1, f"{DOMAIN}.waves.{entry.entry_id}")
-        self._waves_next = 0.0
+        self._waves_next = self._seen_next = 0.0
+        # What the waves were and what was forecast, along a shore with estimates.
+        self.wave_log: WaveLog | None = None
+        self._log_stores: list[Store[dict[str, Any]]] = [
+            Store(hass, 1, f"{DOMAIN}.{name}.{entry.entry_id}") for name in ("wave_seen", "wave_runs")
+        ]
         self.surge_on = bool(entry.options.get(CONF_SURGE))
         self.water_on = bool(entry.options.get(CONF_WATER))
         self.sea_near: dict[str, Any] = {}
@@ -115,6 +122,8 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if "relief" in self.waves or not self.waves["shore"]:
                     self._waves_next = self.waves["fetched"] + waves.EVERY
 
+        if self.waves_on:
+            await self._async_wave_log()
         if (self.surge_on or self.water_on) and self.station is not None:
             found = await self.hass.async_add_executor_job(sea.near, self.station.latitude, self.station.longitude)
             self.surge_on = self.surge_on and found["surge"] is not None
@@ -146,6 +155,9 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Not waited for: everything else is ready at once.
             self._waves_next = now + waves.RETRY
             self.config_entry.async_create_background_task(self.hass, self._async_read_waves(now), f"{DOMAIN} waves")
+        if self.wave_log is not None and now >= self._seen_next:
+            self._seen_next = now + waves.RETRY
+            self.config_entry.async_create_background_task(self.hass, self._async_read_seen(now), f"{DOMAIN} waves seen")
         if self.surge_on and now >= self._surge_next:
             self._surge_next = now + sea.SURGE_EVERY
             self.config_entry.async_create_background_task(self.hass, self._async_read_surge(now), f"{DOMAIN} surge")
@@ -179,6 +191,43 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.waves = found
         if found:
             await self._waves_store.async_save({"for": self._waves_for, "forecast": found})
+            await self._async_log_run(found, now)
+
+    async def _async_wave_log(self) -> None:
+        """The record for this stretch of shore, and in it the forecast that is still there."""
+        self._stretch = await self.hass.async_add_executor_job(waves.load_stretch, self.latitude, self.longitude)
+        if self._stretch is None:
+            return
+        stretch = self._stretch[0]
+        self.wave_log = WaveLog([stretch[i].label for i in waves.places(stretch)])
+        self.wave_log.load(*[await store.async_load() for store in self._log_stores])
+        self._seen_next = self.wave_log.asked + waves.SEEN_EVERY
+        if self.waves:
+            await self._async_log_run(self.waves, dt_util.utcnow().timestamp())
+
+    def _labels(self, forecast: dict[str, Any]) -> list[str]:
+        return [self._stretch[0][spot["site"]].label for spot in forecast["spots"]]
+
+    async def _async_log_run(self, forecast: dict[str, Any], now: float) -> None:
+        if self.wave_log is None or forecast["source"] != "scripps":
+            return
+        if self.wave_log.add_run(forecast, self._labels(forecast)):
+            self.wave_log.trim(now)
+            await self._log_stores[1].async_save(self.wave_log.keep_runs())
+
+    async def _async_read_seen(self, now: float) -> None:
+        """What the waves were. If it fails, what is known stays."""
+        stretch, home = self._stretch
+        try:
+            found = await waves.fetch_seen(async_get_clientsession(self.hass), self.wave_log, stretch[home].label, now)
+        except (aiohttp.ClientError, TimeoutError, waves.WavesError) as err:
+            _LOGGER.debug("No wave estimates: %s", err)
+            return
+        if found * 2 > self.wave_log.wide:
+            self._seen_next = now + waves.SEEN_EVERY
+            self.wave_log.asked = now
+        self.wave_log.trim(now)
+        await self._log_stores[0].async_save(self.wave_log.keep_seen())
 
     # -- the sea above the tide and its temperature, if they were chosen ------------------
 
@@ -596,15 +645,22 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         if start <= m.time <= start + 576 * 600],
         }
 
-    def waves_card(self) -> dict[str, Any] | None:
-        """The wave forecast, along the shore where there is one for it."""
+    def waves_card(self, whole: bool = False) -> dict[str, Any] | None:
+        """The wave forecast, along the shore where there is one for it, and what the waves were."""
         if not self.waves_on or self.waves_problem == "inland":
             return None
         now = dt_util.utcnow().timestamp()
         kept = self.waves
         if kept is None or kept["start"] + kept["step"] * (len(kept["spots"][0]["height"]) - 1) < now + 6 * 3600:
             return {"spots": [], "problem": self.waves_problem, "waiting": self.waves_problem is None}
-        return dict(kept)
+        if self.wave_log is None or kept["source"] != "scripps":
+            return dict(kept)
+        where = {label: i for i, label in enumerate(self.wave_log.labels)}
+        places = [where.get(label) for label in self._labels(kept)]
+        return kept | {
+            "seen": self.wave_log.recent(places, now),
+            "past": self.wave_log.past(places, now, LONG if whole else SHORT),
+        }
 
     def sky_card(self) -> dict[str, Any]:
         """Tonight's paths across the sky, and what is coming up."""

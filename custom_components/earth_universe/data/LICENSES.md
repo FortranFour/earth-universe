@@ -16,7 +16,7 @@ The tide sensor shows the source and licence of the station in use.
 
 # The shore of California, and the wave forecasts
 
-`shore.csv.gz` has the labels and beach positions of the prediction sites of CDIP's MOP v1.1 model, from its [table of transects](https://cdip.ucsd.edu/MOP_v1.1/), packed by `dev/build_shore.py`. The forecasts are fetched from the [Coastal Data Information Program](https://cdip.ucsd.edu), Scripps Institution of Oceanography, whose files say: "These data may be redistributed and used without restriction." CDIP is supported by the U.S. Army Corps of Engineers and the California Department of Boating and Waterways.
+`shore.csv.gz` has the labels and beach positions of the prediction sites of CDIP's MOP v1.1 model, from its [table of transects](https://cdip.ucsd.edu/MOP_v1.1/), packed by `dev/build_shore.py`. The forecasts and the estimates from buoys are fetched from the [Coastal Data Information Program](https://cdip.ucsd.edu), Scripps Institution of Oceanography, whose files say: "These data may be redistributed and used without restriction." CDIP is supported by the U.S. Army Corps of Engineers and the California Department of Boating and Waterways.
 
 `shore-names.csv` names places by the site in front of them. Most names and positions are from the [California Coastal Commission's list of public access](https://www.coastal.ca.gov/open-data/), chosen and shortened by hand. California's [conditions of use](https://www.ca.gov/use/) place such information in the public domain.
 

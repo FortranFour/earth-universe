@@ -54,7 +54,7 @@ with sync_playwright() as p:
         check(f"{name}: labels inside", page.evaluate(overflow), [])
         if OUT:
             page.screenshot(path=f"{OUT}/{name}.png")
-        for card, chart, want in ((0, "tide", "% max"), (1, "when", "cloud"), (2, "uv", "W/m²"), (2, "year", "of daylight"), (3, "current", " kn"), (5, "waves", "Swell"), (5, "shore", "Tap for its forecast")):
+        for card, chart, want in ((0, "tide", "% max"), (1, "when", "cloud"), (2, "uv", "W/m²"), (2, "year", "of daylight"), (3, "current", " kn"), (5, "waves", "well"), (5, "shore", "Tap for its forecast")):
             box = page.evaluate(f"""(()=>{{const b=page.children[{card}].shadowRoot.querySelector('svg[data-drag={chart}]').getBoundingClientRect();return [b.x,b.y,b.width,b.height]}})()""")
             page.mouse.move(box[0] + box[2] * 0.62, box[1] + box[3] * 0.5)
             page.wait_for_timeout(60)
@@ -122,6 +122,61 @@ with sync_playwright() as p:
     level.clock.run_for(500)
     check("sea level: nothing of it when it is off", [level.evaluate(dashed), "above the tide" in level.evaluate(f"{tide}.textContent")], [0, False])
     level.close()
+    # Looking back on the wave card, first with the two weeks that come by themselves, then with the whole record.
+    whole = json.load(open("dev/past.json"))
+    for name, dark, width, units in (("light", "false", 370, "mi"), ("dark", "true", 330, "km")):
+        back = browser.new_page(viewport={"width": width + 24, "height": 1300}, device_scale_factor=2)
+        back.on("pageerror", lambda e: errors.append(str(e)))
+        back.clock.set_fixed_time(whole["past"]["start"] + whole["past"]["count"] * whole["past"]["step"] + 1800)
+        back.goto(f"http://127.0.0.1:{server.server_port}/dev/harness.html")
+        back.evaluate(f"window.DATA='past.json'; make(['earth-universe-wave-card'],{dark},{width},undefined,'{units}',{{summary:true,spot:'Scripps Pier'}})")
+        back.evaluate("(async()=>{const d=await (await fetch('past.json')).json();const c=page.children[0];window.asked=[];window.hass.callWS=async(m)=>{window.asked.push(m);const v=structuredClone(d);if(!m.past){const cut=v.past.count-112;const wide=v.spots.length;const last=(t)=>{const b=atob(t).slice(cut*wide*2);return btoa(b)};v.past={...v.past,start:v.past.start+cut*v.past.step,count:112,seen:last(v.past.seen),ahead:Object.fromEntries(Object.entries(v.past.ahead).map(([k,t])=>[k,last(t)]))}}return v};await c._load()})()")
+        back.wait_for_timeout(300)
+        root = "page.children[0].shadowRoot"
+        text = f"{root}.textContent"
+        said = back.evaluate(text)
+        check(f"back {name}: now is called an estimate, and the rest a forecast", said, lambda t: "Estimated from buoys, " in t and "Forecast high, " in t and "Along the shore, estimated from buoys" in t and "Now, from" not in t)
+        check(f"back {name}: the summary too", back.evaluate(f"{root}.querySelector('.summary').innerText"), lambda t: "Estimated from buoys: " in t and "Forecast: " in t)
+        if OUT:
+            back.screenshot(path=f"{OUT}/waves-{name}.png", full_page=True)
+        back.evaluate(f"{root}.querySelector('button[data-act=past]').click()")
+        back.wait_for_timeout(300)
+        check(f"back {name}: the whole record is asked for", back.evaluate("window.asked.at(-1).past"), True)
+        slider = f"{root}.querySelector('input.time')"
+        check(f"back {name}: three months", back.evaluate(f"[{slider}.max, {slider}.value]"), ["719", "719"])
+        check(f"back {name}: how far off", back.evaluate(f"{root}.querySelector('.tip').textContent"), lambda t: "too low" in t)
+        check(f"back {name}: how good on the whole", back.evaluate(text), lambda t: "forecasts made 2 days ahead were off by" in t and "mostly too low" in t)
+        if OUT:
+            back.screenshot(path=f"{OUT}/back-{name}.png", full_page=True)
+        values = f"[...{root}.querySelectorAll('.value')].map((e) => e.textContent)"
+        two = back.evaluate(values)
+        back.evaluate(f"{root}.querySelector('button[data-act=ahead1]').click()")
+        check(f"back {name}: another day", back.evaluate(values), lambda v: v[0] == two[0] and v[1] != two[1])
+        box = back.evaluate(f"(()=>{{const b={root}.querySelector('svg[data-drag=past]').getBoundingClientRect();return [b.x,b.y,b.width]}})()")
+        label = f"{slider}.getAttribute('aria-valuetext')"
+        late = back.evaluate(label)
+        back.mouse.move(box[0] + box[2] * 0.4, box[1] + 80)
+        back.mouse.down()
+        back.mouse.move(box[0] + box[2] * 0.3, box[1] + 80)
+        back.mouse.up()
+        check(f"back {name}: touch the curve", back.evaluate(f"[{label} !== '{late}', {slider}.value === {slider}.getAttribute('value')]"), [True, True])
+        back.evaluate(f"(()=>{{const i={slider};i.value=100;i.dispatchEvent(new Event('input',{{bubbles:true}}))}})()")
+        check(f"back {name}: before any was kept", back.evaluate(values), lambda v: v[1] == "Not kept" and v[0] != "–")
+        check(f"back {name}: labels inside", back.evaluate(overflow), [])
+        check(f"back {name}: no undefined values", back.evaluate(text), lambda t: "NaN" not in t and "undefined" not in t and "Infinity" not in t)
+        back.evaluate(f"{root}.querySelector('button[data-act=past]').click()")
+        check(f"back {name}: and again the forecast", back.evaluate(f"!!{root}.querySelector('svg[data-drag=waves]') && !{slider}"), True)
+        back.close()
+    # Without estimates it all is a forecast, and says so.
+    plain = browser.new_page(viewport={"width": 400, "height": 1200})
+    plain.on("pageerror", lambda e: errors.append(str(e)))
+    plain.clock.set_fixed_time(whole["past"]["start"] + whole["past"]["count"] * whole["past"]["step"] + 1800)
+    plain.goto(f"http://127.0.0.1:{server.server_port}/dev/harness.html")
+    plain.evaluate("make([],false,370)")
+    plain.evaluate("(async()=>{const d=await (await fetch('past.json')).json();d.seen=null;d.past=null;window.hass={locale:{language:'en'},config:{time_zone:'America/Los_Angeles',unit_system:{length:'mi'}},callWS:async()=>structuredClone(d)};const c=document.createElement('earth-universe-wave-card');c.style.width='370px';c.setConfig({summary:true});c.hass=window.hass;page.replaceChildren(c)})()")
+    plain.wait_for_timeout(300)
+    check("no estimates: all forecast", plain.evaluate("page.children[0].shadowRoot.textContent"), lambda t: "Forecast for now, from" in t and "Along the shore, forecast for now" in t and "stimate" not in t and "Look back" not in t)
+    plain.close()
     check("phone: no summary unless asked for", page.evaluate("page.children[0].shadowRoot.querySelector('.summary')"), None)
     # The phone's compass, on the night sky. This browser only pretends to have one.
     sky = page.context.new_page()
