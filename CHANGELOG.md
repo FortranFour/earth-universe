@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.1
+
+- The Sunlight card shows the UV under the clouds for the whole day. It used to forget the hours before a restart of Home Assistant. Hours that are still missing are filled in from the clouds that the weather entity reported.
+
 ## 0.11.0
 
 - The wave card, in California, no longer passes a forecast off as a reading. What the waves are now is Scripps' estimate from buoys, with its time, and so is the gray part of the curve. The rest is called a forecast, also in the summary and along the shore. Elsewhere, where there are no estimates, everything is called a forecast.

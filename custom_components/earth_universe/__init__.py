@@ -79,7 +79,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: EarthConfigEntry) -> bo
 
 async def async_remove_entry(hass: HomeAssistant, entry: EarthConfigEntry) -> None:
     """Leave nothing behind."""
-    for name in ("waves", "wave_seen", "wave_runs", "sea"):
+    for name in ("waves", "wave_seen", "wave_runs", "sea", "clouds"):
         await Store(hass, 1, f"{DOMAIN}.{name}.{entry.entry_id}").async_remove()
 
 

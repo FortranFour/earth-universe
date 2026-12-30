@@ -82,6 +82,8 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.events: list[SkyEvent] = []
         self.pools: list[Turn] = []
         self.clouds: list[tuple[float, float]] = []
+        self._clouds_store: Store[dict[str, Any]] = Store(hass, 1, f"{DOMAIN}.clouds.{entry.entry_id}")
+        self._clouds_filled = False
         # The forecasts of the waves and the sea are all that is fetched, and only if they were asked for.
         self.waves_on = bool(entry.options.get(CONF_WAVES))
         self.waves: dict[str, Any] | None = None
@@ -114,6 +116,9 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.sky.zone = self.zone
         self.station = await self._async_station(CONF_STATION, load_station, TIDE_REACH_KM)
         self.current_station = await self._async_station(CONF_CURRENT, load_current, CURRENT_REACH_KM)
+        if self.weather and (kept := await self._clouds_store.async_load()) and kept.get("for") == self.weather:
+            # So that a restart does not forget the hours gone by.
+            self.clouds = [(when, cover) for when, cover in kept["clouds"]]
         if self.waves_on and (kept := await self._waves_store.async_load()):
             # After a restart the last forecast is still good, unless it was for somewhere else.
             if kept.get("for") == self._waves_for:
@@ -321,7 +326,9 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not self.weather or now - self._forecast_at < 1700:
             return
         state = self.hass.states.get(self.weather)
-        if state is None or not state.attributes.get("supported_features", 0) & WeatherEntityFeature.FORECAST_HOURLY:
+        if state is None or state.state in NOT_READY:
+            return
+        if not state.attributes.get("supported_features", 0) & WeatherEntityFeature.FORECAST_HOURLY:
             self.clouds = []
             return
         try:
@@ -345,6 +352,39 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # An empty forecast is asked for again at the next update.
         if hours:
             self._forecast_at = now
+            await self._async_fill_clouds(now)
+            await self._clouds_store.async_save({"for": self.weather, "clouds": self.clouds})
+
+    async def _async_fill_clouds(self, now: float) -> None:
+        """Once per start: hours of today that no forecast was kept for, from the clouds there were."""
+        if self._clouds_filled or "recorder" not in self.hass.config.components:
+            return
+        self._clouds_filled = True
+        midnight = self._midnight(now)
+        known = [when for when, _ in self.clouds]
+        missing = [when for i in range(25) if (when := midnight + i * 3600) < now - 1800
+                   and all(abs(when - other) > 1800 for other in known)]
+        if not missing:
+            return
+        from homeassistant.components.recorder import get_instance
+        from homeassistant.components.recorder.history import state_changes_during_period
+
+        try:
+            found = await get_instance(self.hass).async_add_executor_job(
+                state_changes_during_period, self.hass, dt_util.utc_from_timestamp(midnight),
+                dt_util.utc_from_timestamp(now), self.weather, False, False, None, True,
+            )
+        except HomeAssistantError as err:
+            _LOGGER.debug("No cloud history: %s", err)
+            return
+        seen = [(state.last_updated_timestamp, float(cover)) for state in found.get(self.weather, [])
+                if isinstance(cover := state.attributes.get("cloud_coverage"), int | float)]
+        for when in missing:
+            # What was reported last by then, or soon after.
+            last = max((s for s in seen if s[0] <= when + 1800), default=None)
+            if last and when - last[0] <= 3 * 3600:
+                self.clouds.append((when, last[1]))
+        self.clouds.sort()
 
     async def _async_learn_solar(self, now: float) -> None:
         """Once a day, how much the panels made in each hour of the last two weeks."""
@@ -386,7 +426,7 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 await asyncio.sleep(wait)
                 self._forecast_at = 0.0
                 await self.async_refresh()
-                if self.clouds:
+                if self._forecast_at:
                     break
         finally:
             self._catching_up = False

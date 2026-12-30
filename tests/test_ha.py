@@ -130,6 +130,60 @@ async def test_weather_that_starts_late(home, hass_ws_client, monkeypatch):
     assert coordinator._forecast_at == asked and coordinator.clouds
 
 
+async def test_clouds_after_a_restart(home):
+    """The hours gone by are kept, and nothing is lost while the weather is not there yet."""
+    weather(home)
+    entry = await start(home, weather="weather.home")
+    coordinator = entry.runtime_data
+    now = dt_util.utcnow().timestamp()
+    early = now - 5 * 3600
+    coordinator.clouds = [(early, 40.0), *coordinator.clouds]
+    coordinator._forecast_at = 0
+    await coordinator.async_refresh()
+    assert coordinator.cloud_at(early) == 40
+    home.states.async_set("weather.home", "unavailable")
+    await home.config_entries.async_reload(entry.entry_id)
+    await home.async_block_till_done()
+    assert entry.runtime_data is not coordinator and entry.runtime_data.cloud_at(early) == 40
+    weather(home)
+    await home.async_block_till_done(wait_background_tasks=True)
+    assert entry.runtime_data._forecast_at and entry.runtime_data.cloud_at(early) == 40
+
+
+async def test_clouds_from_history(home, monkeypatch):
+    """Hours without a forecast come from what the weather entity said."""
+    from types import SimpleNamespace
+
+    import homeassistant.components.recorder as recorder
+    from homeassistant.components.recorder import history
+
+    weather(home)
+    entry = await start(home, weather="weather.home")
+    coordinator = entry.runtime_data
+    midnight = coordinator._midnight(dt_util.utcnow().timestamp())
+    now = midnight + 13 * 3600
+    rows = [SimpleNamespace(last_updated_timestamp=midnight + h * 3600 + 600, attributes={"cloud_coverage": c})
+            for h, c in ((0, 10), (2, 20), (7, 70), (12, 90))]
+    asked = []
+
+    def changes(hass, start, end, entity, *more):
+        asked.append(entity)
+        return {entity: rows}
+
+    async def job(call, *args):
+        return call(*args)
+
+    monkeypatch.setattr(history, "state_changes_during_period", changes)
+    monkeypatch.setattr(recorder, "get_instance", lambda hass: SimpleNamespace(async_add_executor_job=job))
+    monkeypatch.setattr(home.config, "components", {*home.config.components, "recorder"})
+    coordinator.clouds = [(midnight + 10 * 3600, 50.0), (midnight + 13 * 3600, 99.0)]
+    coordinator._clouds_filled = False
+    await coordinator._async_fill_clouds(now)
+    had = {round((when - midnight) / 3600): cover for when, cover in coordinator.clouds}
+    assert had[0] == 10 and had[1] == 10 and had[2] == 20 and had[7] == 70 and had[10] == 50 and had[12] == 90 and had[13] == 99
+    assert 6 not in had and asked == ["weather.home"]
+
+
 async def test_cards_and_calendar(home, hass_ws_client):
     weather(home)
     await start(home, weather="weather.home")
