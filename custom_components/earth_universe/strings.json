@@ -19,6 +19,8 @@
         "data": {
           "station": "Tides",
           "current": "Tidal current (US waters)",
+          "surge": "Sea level forecast (US coasts, uses the internet)",
+          "water": "Water temperature forecast (US West Coast, experimental, uses the internet)",
           "waves": "Wave forecast (uses the internet)",
           "weather": "Local weather (optional)",
           "skin": "Skin type, for time to sunburn",
@@ -27,6 +29,8 @@
         "data_description": {
           "station": "The closest tide station, unless you choose another.",
           "current": "The closest station within 25 km (15 miles). Currents differ from one channel to the next, so choose the one you care about.",
+          "surge": "Off, nothing leaves this server. On, the tide card and two sensors add what wind and air pressure do to the sea, for a week ahead. The forecast is fetched from NOAA a few times a day.",
+          "water": "Three days ahead, from NOAA, with what a gauge nearby measures. A sensor keeps what was forecast two days before, so that you can see how good it is.",
           "waves": "Off, nothing leaves this server. On, the forecast is fetched a few times a day: from Scripps Institution of Oceanography on the coast of California, and from Open-Meteo elsewhere, which is sent the location to about a kilometer.",
           "weather": "Adds clouds to the night sky, UV and solar power, and air pressure to the tides. Without it everything still works, for a clear sky.",
           "skin": "An estimate for unprotected skin. It is not medical advice.",
@@ -42,6 +46,8 @@
         "data": {
           "station": "Tides",
           "current": "Tidal current (US waters)",
+          "surge": "Sea level forecast (US coasts, uses the internet)",
+          "water": "Water temperature forecast (US West Coast, experimental, uses the internet)",
           "waves": "Wave forecast (uses the internet)",
           "weather": "Local weather (optional)",
           "skin": "Skin type, for time to sunburn",
@@ -50,6 +56,8 @@
         "data_description": {
           "station": "The closest tide station, unless you choose another.",
           "current": "The closest station within 25 km (15 miles). Currents differ from one channel to the next, so choose the one you care about.",
+          "surge": "Off, nothing leaves this server. On, the tide card and two sensors add what wind and air pressure do to the sea, for a week ahead. The forecast is fetched from NOAA a few times a day.",
+          "water": "Three days ahead, from NOAA, with what a gauge nearby measures. A sensor keeps what was forecast two days before, so that you can see how good it is.",
           "waves": "Off, nothing leaves this server. On, the forecast is fetched a few times a day: from Scripps Institution of Oceanography on the coast of California, and from Open-Meteo elsewhere, which is sent the location to about a kilometer.",
           "weather": "Adds clouds to the night sky, UV and solar power, and air pressure to the tides. Without it everything still works, for a clear sky.",
           "skin": "An estimate for unprotected skin. It is not medical advice.",
@@ -240,6 +248,21 @@
       },
       "solar_power": {
         "name": "Power now"
+      },
+      "sea_level": {
+        "name": "Expected sea level"
+      },
+      "sea_above": {
+        "name": "Sea above the tide"
+      },
+      "water": {
+        "name": "Water temperature"
+      },
+      "water_ahead": {
+        "name": "Water temperature in two days"
+      },
+      "water_was": {
+        "name": "Water temperature as forecast two days ago"
       }
     },
     "calendar": {

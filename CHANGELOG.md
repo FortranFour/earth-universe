@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.0
+
+- New, off by default: the **expected sea level**. The tide tables know only the Moon and the Sun; wind, air pressure and a warm ocean can hold the sea a foot or more above them. Turn on *Sea level forecast* in the options and the tide card shows the sea as NOAA expects it for a week, with the tide alone as a dashed line. There are two sensors: *Expected sea level* and *Sea above the tide*. For US coasts, near the 192 gauges NOAA forecasts it for.
+- New, off by default and experimental: the **water temperature**, for the US West Coast. Sensors for what a gauge nearby measures, for two days ahead, and for what was forecast two days ago, to see how good it is. The tide card mentions it only when a change of 2 °F or more is coming.
+
 ## 0.9.1
 
 - An iPhone no longer asks about its compass at every visit. It is asked only when you tap *Compass* on the night sky, not when the card opens or the sky is touched.

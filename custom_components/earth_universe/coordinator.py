@@ -21,13 +21,15 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import PressureConverter
 
-from . import sun, waves
+from . import sea, sun, waves
 from .const import (
     AUTOMATIC,
     CONF_CURRENT,
     CONF_SKIN,
     CONF_SOLAR,
     CONF_STATION,
+    CONF_SURGE,
+    CONF_WATER,
     CONF_WAVES,
     CONF_WEATHER,
     CURRENT_REACH_KM,
@@ -79,12 +81,21 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.events: list[SkyEvent] = []
         self.pools: list[Turn] = []
         self.clouds: list[tuple[float, float]] = []
-        # The wave forecast is the one thing that is fetched, and only if it was asked for.
+        # The forecasts of the waves and the sea are all that is fetched, and only if they were asked for.
         self.waves_on = bool(entry.options.get(CONF_WAVES))
         self.waves: dict[str, Any] | None = None
         self.waves_problem: str | None = None
         self._waves_store: Store[dict[str, Any]] = Store(hass, 1, f"{DOMAIN}.waves.{entry.entry_id}")
         self._waves_next = 0.0
+        self.surge_on = bool(entry.options.get(CONF_SURGE))
+        self.water_on = bool(entry.options.get(CONF_WATER))
+        self.sea_near: dict[str, Any] = {}
+        # The last run of the surge, those of the water temperature, and what a gauge measured.
+        self.surge: dict[str, Any] | None = None
+        self.water: list[dict[str, Any]] = []
+        self.measured: list[list[float]] = []
+        self._sea_store: Store[dict[str, Any]] = Store(hass, 1, f"{DOMAIN}.sea.{entry.entry_id}")
+        self._surge_next = self._water_next = 0.0
         self._events_on: Any = None
         self._learned_on: Any = None
         self._forecast_at = 0.0
@@ -104,6 +115,19 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if "relief" in self.waves or not self.waves["shore"]:
                     self._waves_next = self.waves["fetched"] + waves.EVERY
 
+        if (self.surge_on or self.water_on) and self.station is not None:
+            found = await self.hass.async_add_executor_job(sea.near, self.station.latitude, self.station.longitude)
+            self.surge_on = self.surge_on and found["surge"] is not None
+            self.water_on = self.water_on and found["water"] is not None
+            self.sea_near = found
+            kept = await self._sea_store.async_load() or {}
+            if kept.get("for") == found:
+                self.surge = kept["surge"] if self.surge_on else None
+                self.water = kept["water"] if self.water_on else []
+                self.measured = kept["measured"] if self.water_on else []
+        else:
+            self.surge_on = self.water_on = False
+
     async def _async_station(self, option: str, load: Callable[..., Any], reach: float) -> Any:
         """The station chosen, or the closest one if it is close enough."""
         choice = self.config_entry.options.get(option, AUTOMATIC)
@@ -122,6 +146,12 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Not waited for: everything else is ready at once.
             self._waves_next = now + waves.RETRY
             self.config_entry.async_create_background_task(self.hass, self._async_read_waves(now), f"{DOMAIN} waves")
+        if self.surge_on and now >= self._surge_next:
+            self._surge_next = now + sea.SURGE_EVERY
+            self.config_entry.async_create_background_task(self.hass, self._async_read_surge(now), f"{DOMAIN} surge")
+        if self.water_on and now >= self._water_next:
+            self._water_next = now + sea.WATER_EVERY
+            self.config_entry.async_create_background_task(self.hass, self._async_read_water(now), f"{DOMAIN} water")
         return await self.hass.async_add_executor_job(self._calculate, now, self._pressure(), self._cloud_now(now))
 
     # -- the waves, if they were chosen ------------------------------------------------
@@ -149,6 +179,66 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.waves = found
         if found:
             await self._waves_store.async_save({"for": self._waves_for, "forecast": found})
+
+    # -- the sea above the tide and its temperature, if they were chosen ------------------
+
+    async def _async_read_surge(self, now: float) -> None:
+        """If it fails, what is there serves for as long as it reaches."""
+        try:
+            found = await sea.fetch_surge(async_get_clientsession(self.hass), self.sea_near["surge"][0], now, self.surge)
+        except (aiohttp.ClientError, TimeoutError, waves.WavesError, ValueError) as err:
+            _LOGGER.debug("No sea level forecast: %s", err)
+            self._surge_next = now + waves.RETRY
+            return
+        if found:
+            self.surge = found
+            await self._async_keep_sea()
+
+    async def _async_read_water(self, now: float) -> None:
+        """What a gauge measures every hour, and the forecast once a day."""
+        session = async_get_clientsession(self.hass)
+        if gauge := self.sea_near["gauge"]:
+            try:
+                self.measured = await sea.fetch_measured(session, gauge[0], now)
+            except (aiohttp.ClientError, TimeoutError, KeyError, ValueError) as err:
+                _LOGGER.debug("No water temperature: %s", err)
+        newest = self.water[-1]["run"] if self.water else 0.0
+        try:
+            found = await sea.fetch_water(session, self.sea_near["water"], now, newest, self.measured)
+        except (aiohttp.ClientError, TimeoutError, waves.WavesError, KeyError, IndexError, ValueError) as err:
+            _LOGGER.debug("No water temperature forecast: %s", err)
+        else:
+            if found:
+                self.water = [*self.water, found][-sea.KEEP_RUNS:]
+        await self._async_keep_sea()
+
+    async def _async_keep_sea(self) -> None:
+        await self._sea_store.async_save(
+            {"for": self.sea_near, "surge": self.surge, "water": self.water, "measured": self.measured}
+        )
+        if self.data:
+            now = dt_util.utcnow().timestamp()
+            self.async_set_updated_data(self.data | {"sea": self._sea(now)})
+
+    def _sea(self, now: float) -> dict[str, float | None]:
+        """What the sensors show."""
+        above = sea.surge_at(self.surge, now) if self.surge_on else None
+        height = self.tide.height(now) if self.tide else None
+        latest = self.measured[-1] if self.measured and now - self.measured[-1][0] < 3 * 3600 else None
+
+        def water(when: float, before: float) -> float | None:
+            """What the last run up to a moment said about another."""
+            run = next((run for run in reversed(self.water) if run["run"] <= before), None)
+            value = sea.water_at(run, when) if run else None
+            return None if value is None else round(value, 2)
+
+        return {
+            "above": None if above is None else round(above, 3),
+            "level": None if above is None or height is None else round(height + above, 3),
+            "water": latest[1] if latest else None,
+            "water_ahead": water(now + 2 * DAY, now),
+            "water_was": water(now, now - 2 * DAY),
+        }
 
     # -- the weather, if one was chosen ------------------------------------------------
 
@@ -315,6 +405,8 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             data["solar"] = self._solar(now, midnight, cloud)
         if self.station is not None:
             data["tide"] = self._tide(now, pressure)
+            if self.surge_on or self.water_on:
+                data["sea"] = self._sea(now)
         if self.current_station is not None:
             data["current"] = self._current(now)
         return data
@@ -451,7 +543,27 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                       if start <= t.time <= start + 768 * 900],
             "pools": [[round(t.time), round(t.height, 3)] for t in self.pools if t.time > now][:3],
             "pressure_lift": (self.data or {}).get("tide", {}).get("pressure_lift"),
+            "surge": self._surge_card(start, now),
+            "water": self._water_card(now),
         }
+
+    def _surge_card(self, start: float, now: float) -> dict[str, Any] | None:
+        """How far above the tide, for as long as it is forecast. Not if that ends within a day."""
+        kept = self.surge if self.surge_on else None
+        if not kept or sea.surge_at(kept, now + DAY) is None:
+            return None
+        skip = max(0, int((start - kept["start"]) // sea.HALF_HOUR))
+        return {"start": kept["start"] + skip * sea.HALF_HOUR, "step": sea.HALF_HOUR, "above": kept["surge"][skip:]}
+
+    def _water_card(self, now: float) -> list[float] | None:
+        """How many degrees C the water should change, and by when."""
+        run = self.water[-1] if self.water_on and self.water else None
+        if not run or (today := sea.water_at(run, now)) is None:
+            return None
+        end = run["run"] + (sea.STEPS - 1) * sea.STEP
+        # The means of the last hours, as it goes up and down a little with the Sun and the tide.
+        last = sum(run["water"][-4:]) / 4
+        return [round(last - today, 1), end - 4.5 * 3600] if end - now > DAY else None
 
     def current_card(self) -> dict[str, Any] | None:
         """The current from yesterday to three days ahead, every 10 minutes."""

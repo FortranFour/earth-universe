@@ -155,19 +155,20 @@ def read_dods(raw: bytes) -> dict[str, list[float]]:
         raise WavesError("not a data answer")
     out: dict[str, list[float]] = {}
     at = 0
-    for kind, name in re.findall(r"(Int32|Float32) (\w+)\[", head.decode("ascii", "replace")):
+    for kind, name in re.findall(r"(Int32|Float32|Float64) (\w+)\[", head.decode("ascii", "replace")):
         try:
             count, again = struct.unpack_from(">II", body, at)
             if count != again:
                 raise WavesError("the answer is damaged")
-            out[name] = list(struct.unpack_from(f">{count}{'i' if kind == 'Int32' else 'f'}", body, at + 8))
+            letter, size = {"Int32": ("i", 4), "Float32": ("f", 4), "Float64": ("d", 8)}[kind]
+            out[name] = list(struct.unpack_from(f">{count}{letter}", body, at + 8))
         except struct.error as err:
             raise WavesError("the answer is cut short") from err
-        at += 8 + 4 * count
+        at += 8 + size * count
     return out
 
 
-async def _get(session: aiohttp.ClientSession, url: str, **more: Any) -> aiohttp.ClientResponse:
+async def get(session: aiohttp.ClientSession, url: str, **more: Any) -> aiohttp.ClientResponse:
     answer = await session.get(url, headers=HEADERS, timeout=aiohttp.ClientTimeout(total=40), **more)
     answer.raise_for_status()
     return answer
@@ -177,7 +178,7 @@ async def _dods(session: aiohttp.ClientSession, site: str, want: str) -> dict[st
     from yarl import URL
 
     # The brackets have to arrive as they are.
-    return read_dods(await (await _get(session, URL(MODEL.format(site=site, want=want), encoded=True))).read())
+    return read_dods(await (await get(session, URL(MODEL.format(site=site, want=want), encoded=True))).read())
 
 
 def _spot(found: dict[str, list[float]]) -> dict[str, Any]:
@@ -280,7 +281,7 @@ async def fetch_open_sea(
         "hourly": "wave_height,swell_wave_height,wave_period,wave_direction",
         "past_days": "1", "forecast_days": "7", "timeformat": "unixtime",
     }
-    answer = await (await _get(session, OPEN_SEA, params=asked)).json()
+    answer = await (await get(session, OPEN_SEA, params=asked)).json()
     if _km(latitude, longitude, answer["latitude"], answer["longitude"]) > OPEN_SEA_REACH_KM:
         return None
     hourly = answer["hourly"]

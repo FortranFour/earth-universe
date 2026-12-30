@@ -17,11 +17,13 @@ from homeassistant.const import (
     DEGREE,
     LIGHT_LUX,
     PERCENTAGE,
+    EntityCategory,
     UnitOfEnergy,
     UnitOfIrradiance,
     UnitOfLength,
     UnitOfPower,
     UnitOfSpeed,
+    UnitOfTemperature,
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant
@@ -102,6 +104,38 @@ TIDES = (
         suggested_display_precision=1, value=LOW["height"],
     ),
 )
+SURGE = (
+    EarthSensorDescription(
+        key="sea_level", translation_key="sea_level", device="tides", device_class=SensorDeviceClass.DISTANCE,
+        state_class=SensorStateClass.MEASUREMENT, native_unit_of_measurement=UnitOfLength.METERS, suggested_display_precision=1,
+        value=lambda c: c.data["sea"]["level"],
+    ),
+    EarthSensorDescription(
+        key="sea_above", translation_key="sea_above", device="tides", device_class=SensorDeviceClass.DISTANCE,
+        state_class=SensorStateClass.MEASUREMENT, native_unit_of_measurement=UnitOfLength.METERS, suggested_display_precision=1,
+        value=lambda c: c.data["sea"]["above"],
+    ),
+)
+WATER = (
+    EarthSensorDescription(
+        key="water", translation_key="water", device="tides", device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT, native_unit_of_measurement=UnitOfTemperature.CELSIUS, suggested_display_precision=1,
+        value=lambda c: c.data["sea"]["water"],
+    ),
+    EarthSensorDescription(
+        key="water_ahead", translation_key="water_ahead", device="tides", device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT, native_unit_of_measurement=UnitOfTemperature.CELSIUS, suggested_display_precision=1,
+        value=lambda c: c.data["sea"]["water_ahead"],
+    ),
+    EarthSensorDescription(
+        key="water_was", translation_key="water_was", device="tides", device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT, native_unit_of_measurement=UnitOfTemperature.CELSIUS, suggested_display_precision=1,
+        value=lambda c: c.data["sea"]["water_was"],
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+)
+
+
 def _pool(c: EarthCoordinator) -> Any:
     now = dt_util.utcnow().timestamp()
     return next((low for low in c.pools if low.time > now), None)
@@ -345,6 +379,10 @@ async def async_setup_entry(
         wanted += SOLAR
     if coordinator.station is not None:
         wanted += TIDES
+        if coordinator.surge_on:
+            wanted += SURGE
+        if coordinator.water_on:
+            wanted += WATER
         if coordinator.pools:
             wanted.append(POOLS)
     if coordinator.current_station is not None:

@@ -147,6 +147,21 @@
       },
       "solar_power": {
         "default": "mdi:solar-panel"
+      },
+      "sea_level": {
+        "default": "mdi:waves"
+      },
+      "sea_above": {
+        "default": "mdi:arrow-expand-up"
+      },
+      "water": {
+        "default": "mdi:thermometer-water"
+      },
+      "water_ahead": {
+        "default": "mdi:thermometer-chevron-up"
+      },
+      "water_was": {
+        "default": "mdi:thermometer-check"
       }
     },
     "calendar": {

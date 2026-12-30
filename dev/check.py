@@ -106,6 +106,22 @@ with sync_playwright() as p:
     if OUT:
         sun.screenshot(path=f"{OUT}/sun.png", full_page=True)
     sun.close()
+    # The sea level forecast on the tide card: one dashed line and one sentence more.
+    level = page.context.new_page()
+    level.on("pageerror", lambda e: errors.append(str(e)))
+    level.clock.install(time=json.load(open("dev/sea.json"))["tide"]["surge"]["start"] + 12 * 3600)
+    level.goto(f"http://127.0.0.1:{server.server_port}/dev/harness.html")
+    level.evaluate("window.DATA='sea.json'; make(['earth-universe-tide-card'],false,370)")
+    level.clock.run_for(500)
+    tide = "page.children[0].shadowRoot"
+    dashed = f"{tide}.querySelectorAll('path[stroke-dasharray]').length"
+    check("sea level: a dashed line for the tide alone", level.evaluate(dashed), 1)
+    check("sea level: in words", level.evaluate(f"{tide}.querySelector('.note').textContent"), lambda t: t.startswith("Sea ") and "above the tide, up to 1.7 ft on" in t and "cooler by" in t)
+    check("sea level: not the air pressure as well", level.evaluate(f"{tide}.textContent"), lambda t: "air pressure" not in t)
+    level.evaluate("(async()=>{const d=await (await fetch('sea.json')).json();d.tide.surge=null;d.tide.water=null;window.hass.callWS=async()=>({...d.tide,zone:'America/Los_Angeles'});const c=document.createElement('earth-universe-tide-card');c.setConfig({});c.hass=window.hass;page.replaceChildren(c)})()")
+    level.clock.run_for(500)
+    check("sea level: nothing of it when it is off", [level.evaluate(dashed), "above the tide" in level.evaluate(f"{tide}.textContent")], [0, False])
+    level.close()
     check("phone: no summary unless asked for", page.evaluate("page.children[0].shadowRoot.querySelector('.summary')"), None)
     # The phone's compass, on the night sky. This browser only pretends to have one.
     sky = page.context.new_page()

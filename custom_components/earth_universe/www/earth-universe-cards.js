@@ -283,9 +283,25 @@ const line = (points) => points.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(
 class TideCard extends EarthCard {
   static card = 'tide';
 
+  // Meters above the tide by NOAA's forecast: 0 without one, null after its end, which it fades to.
+  _above(d, t) {
+    const s = d.surge;
+    if (!s) return 0;
+    const x = Math.max(0, (t - s.start) / s.step);
+    const over = x - (s.above.length - 1);
+    if (over > 24) return null;
+    if (over > 0) return s.above.at(-1) * (1 - over / 24);
+    const i = Math.min(s.above.length - 2, Math.floor(x));
+    return s.above[i] + (x - i) * (s.above[i + 1] - s.above[i]);
+  }
+
+  // The highs and lows as the sea will stand then.
+  _turns(d) { return d.surge ? d.turns.map((t) => [t[0], t[1] + (this._above(d, t[0]) ?? 0), t[2]]) : d.turns; }
+
   _summary(d, now) {
-    const near = d.turns.find((t) => Math.abs(t[0] - now) < 1200);
-    const ahead = d.turns.filter((t) => t[0] > now && t !== near);
+    const turns = this._turns(d);
+    const near = turns.find((t) => Math.abs(t[0] - now) < 1200);
+    const ahead = turns.filter((t) => t[0] > now && t !== near);
     const [next, after] = ahead;
     const say = (t) => `${t[2] ? 'high' : 'low'} at ${this._clock(t[0])}, ${this._length(t[1])}`;
     const title = near ? `${near[2] ? 'High' : 'Low'} tide about now` : next ? `The tide is ${next[2] ? 'coming in' : 'going out'}` : 'Tides';
@@ -306,11 +322,39 @@ class TideCard extends EarthCard {
     return `${text.replace('-', '−')} ${feet ? 'ft' : 'm'}`;
   }
 
+  _offTide(m) {
+    if (m == null) return 'the tide alone';
+    return Math.abs(m) < 0.03 ? 'the same as the tide' : `${this._length(Math.abs(m))} ${m > 0 ? 'above' : 'below'} the tide`;
+  }
+
+  // One line for what the forecasts add, and nothing for what they do not.
+  _seaNote(d, now) {
+    const words = [];
+    if (d.surge) {
+      const s = d.surge;
+      const here = this._above(d, now);
+      let top = 0;
+      for (let i = 0; i < s.above.length; i += 1) if (s.start + i * s.step > now && (!top || s.above[i] > s.above[top])) top = i;
+      const when = s.start + top * s.step;
+      const more = s.above[top] - here >= 0.09 && s.above[top] >= 0.09
+        ? `, up to ${this._length(s.above[top])}${here < 0.03 ? ' above' : ''} ${this._day(when, now) === 'Today' ? 'today' : `on ${this._format({ weekday: 'long' })(when)}`}` : '';
+      words.push(`Sea ${this._offTide(here)}${more}.`);
+    }
+    if (d.water) {
+      const f = this._hass?.config?.unit_system?.temperature !== '°C';
+      const by = Math.round(Math.abs(d.water[0]) * (f ? 1.8 : 1));
+      const day = this._format({ weekday: 'long' })(d.water[1]);
+      if (by >= (f ? 2 : 1)) words.push(`Water about ${by}° ${d.water[0] > 0 ? 'warmer' : 'cooler'} by ${day}.`);
+    }
+    return words.length ? `<div class="note">${html(words.join(' '))}</div>` : '';
+  }
+
   _paint(d, W, now) {
     const feet = this._hass?.config?.unit_system?.length !== 'km';
     const unit = feet ? 3.28084 : 1;
     const h = d.heights;
-    const height = (t) => {
+    const turns = this._turns(d);
+    const alone = (t) => {
       const x = clamp((t - d.start) / d.step, 0, h.length - 1);
       const i = Math.min(h.length - 2, Math.floor(x));
       const f = x - i;
@@ -319,20 +363,22 @@ class TideCard extends EarthCard {
       const p3 = i + 2 < h.length ? h[i + 2] : 2 * p2 - p1;
       return p1 + 0.5 * f * (p2 - p0 + f * (2 * p0 - 5 * p1 + 4 * p2 - p3 + f * (3 * (p1 - p2) + p3 - p0)));
     };
+    const height = (t) => alone(t) + (this._above(d, t) ?? 0);
     const percent = (t) => {
       const i = d.turns.findIndex((q) => q[0] > t);
       if (i < 1) return null;
       const [a, b] = [d.turns[i - 1], d.turns[i]];
       const [lo, hi] = [Math.min(a[1], b[1]), Math.max(a[1], b[1])];
-      return hi > lo ? Math.round(clamp((height(t) - lo) / (hi - lo), 0, 1) * 100) : null;
+      return hi > lo ? Math.round(clamp((alone(t) - lo) / (hi - lo), 0, 1) * 100) : null;
     };
     const H = 250;
     const week = this._open === 'week';
     const [t0, t1] = [now - 6 * HOUR, now + (week ? 162 : 30) * HOUR];
     const [left, right, top, bottom] = [30, W - 8, 58, H - 40];
     const x = (t) => left + ((t - t0) / (t1 - t0)) * (right - left);
-    const shown = d.turns.filter((t) => t[0] > t0 && t[0] < t1);
-    const values = [...shown.map((t) => t[1]), height(t0), height(t1)].map((v) => v * unit);
+    const shown = turns.filter((t) => t[0] > t0 && t[0] < t1);
+    const values = [...shown.map((t) => t[1]), height(t0), height(t1),
+      ...(d.surge ? d.turns.filter((t) => t[0] > t0 && t[0] < t1).map((t) => t[1]) : [])].map((v) => v * unit);
     const range = Math.max(...values) - Math.min(...values);
     const tick = [0.1, 0.2, 0.5, 1, 2, 5, 10].find((s) => range / s <= 5) || 20;
     const low = Math.floor((Math.min(...values) - range * 0.24) / tick) * tick;
@@ -348,6 +394,11 @@ class TideCard extends EarthCard {
     for (const [a, b, color] of [[t0, now, '#878787'], [now, t1, '#257de0']]) {
       const p = line(curve(a, b));
       s += `<path d="${p}L${x(b)} ${bottom}L${x(a)} ${bottom}Z" fill="${color}" opacity="0.2"/><path d="${p}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round"/>`;
+    }
+    if (d.surge) {
+      const p = [];
+      for (let t = t0; t <= t1; t += week ? 1800 : 900) p.push([x(t), y(alone(t) * unit)]);
+      s += `<path d="${line(p)}" fill="none" stroke="var(--secondary-text-color)" stroke-width="1.2" stroke-dasharray="4 3" opacity="0.65"/>`;
     }
     const edges = [t0];
     for (let t = Math.ceil(t0 / 900) * 900; t < t1; t += 900) {
@@ -365,7 +416,7 @@ class TideCard extends EarthCard {
     const nx = x(now);
     s += `<line class="now" x1="${nx}" x2="${nx}" y1="22" y2="${bottom}"/>`;
     const pools = d.pools || [];
-    if (week) for (const [t, v] of pools) if (t < t1) s += `<circle cx="${x(t)}" cy="${y(v * unit)}" r="5" fill="#00a888" stroke="var(--card-background-color, #fff)" stroke-width="2"/>`;
+    if (week) for (const [t, v] of pools) if (t < t1) s += `<circle cx="${x(t)}" cy="${y((v + (this._above(d, t) ?? 0)) * unit)}" r="5" fill="#00a888" stroke="var(--card-background-color, #fff)" stroke-width="2"/>`;
     for (const [t, v, isHigh] of week ? [] : shown) {
       const past = t < now;
       const time = this._clock(t);
@@ -382,24 +433,24 @@ class TideCard extends EarthCard {
         <text class="halo" x="${cx}" y="${cy + (isHigh ? -8 : 29)}" text-anchor="middle">${this._length(v)}</text>`;
     }
     s += `<circle cx="${nx}" cy="${y(height(now) * unit)}" r="5.5" fill="#f47230"/>${this._nowBox(nx, 3, now, W)}`;
-    let tip = `Predicted tide, ${html(d.station)}. Touch the curve for any time.`;
+    let tip = d.surge ? `${html(d.station)}. Dashed: the tide alone.` : `Predicted tide, ${html(d.station)}. Touch the curve for any time.`;
     if (this._at) {
       const px = clamp(this._at.x, left, right);
       const t = t0 + ((px - left) / (right - left)) * (t1 - t0);
       const part = percent(t);
       s += `<line class="cursor" x1="${px}" x2="${px}" y1="${top - 6}" y2="${bottom}"/><circle cx="${px}" cy="${y(height(t) * unit)}" r="4" fill="var(--primary-text-color)"/>`;
-      tip = html(`${this._format({ weekday: 'long' })(t)} ${this._clock(t)}: ${this._length(height(t))}${part === null ? '' : `, ${part}% max`}`);
+      tip = html(`${this._format({ weekday: 'long' })(t)} ${this._clock(t)}: ${this._length(height(t))}${d.surge ? `, ${this._offTide(this._above(d, t))}` : part === null ? '' : `, ${part}% max`}`);
     }
-    const pool = pools.length ? `<div class="note">Next very low tide in daylight: ${html(`${this._format({ weekday: 'short', month: 'short', day: 'numeric' })(pools[0][0])}, ${this._clock(pools[0][0])}`)}, ${this._length(pools[0][1])}.</div>` : '';
-    const next = d.turns.find((t) => t[0] > now);
+    const pool = pools.length ? `<div class="note">Next very low tide in daylight: ${html(`${this._format({ weekday: 'short', month: 'short', day: 'numeric' })(pools[0][0])}, ${this._clock(pools[0][0])}`)}, ${this._length(pools[0][1])}${d.surge && Math.abs(this._above(d, pools[0][0]) ?? 0) >= 0.03 ? ` (${this._length(pools[0][1] + this._above(d, pools[0][0]))} expected)` : ''}.</div>` : '';
+    const next = turns.find((t) => t[0] > now);
     const rising = next ? next[2] : height(now + 60) > height(now);
     const minutes = next ? Math.round((next[0] - now) / 60) : 0;
     const lift = d.pressure_lift;
-    const pressure = lift != null && Math.abs(lift) >= 0.03
+    const pressure = !d.surge && lift != null && Math.abs(lift) >= 0.03
       ? `<div class="note">${lift > 0 ? 'Low' : 'High'} air pressure may be ${lift > 0 ? 'raising' : 'lowering'} the sea by about ${this._length(Math.abs(lift))}.</div>` : '';
     return `<div class="facts"><div><div class="label">Now, ${rising ? 'rising' : 'falling'}</div><div class="value">${this._length(height(now))} ${rising ? '↑' : '↓'}</div></div>
       ${next ? `<div><div class="label">${next[2] ? 'High' : 'Low'} tide in ${Math.floor(minutes / 60)}h ${minutes % 60}m</div><div class="value">${html(this._clock(next[0]))}, ${this._length(next[1])}</div></div>` : ''}</div>
-      <svg data-drag="tide" viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Tide curve">${s}</svg><div class="tip">${tip}</div><div class="row"><div>${pool}</div><button data-act="week" aria-pressed="${week}">Week</button></div>${week && pools.some((p) => p[0] < t1) ? '<div class="legend"><span><i style="background:#00a888;width:9px;height:9px;border-radius:50%"></i>Very low, in daylight</span></div>' : ''}${pressure}${d.free ? '' : '<div class="note">This station’s data is for non-commercial use (TICON-4, CC BY-NC 4.0).</div>'}`;
+      <svg data-drag="tide" viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Tide curve">${s}</svg><div class="tip">${tip}</div>${this._seaNote(d, now)}<div class="row"><div>${pool}</div><button data-act="week" aria-pressed="${week}">Week</button></div>${week && pools.some((p) => p[0] < t1) ? '<div class="legend"><span><i style="background:#00a888;width:9px;height:9px;border-radius:50%"></i>Very low, in daylight</span></div>' : ''}${pressure}${d.free ? '' : '<div class="note">This station’s data is for non-commercial use (TICON-4, CC BY-NC 4.0).</div>'}`;
   }
 }
 

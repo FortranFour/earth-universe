@@ -24,6 +24,10 @@ The tide sensor shows the source and licence of the station in use.
 
 Elsewhere the forecast is from [Open-Meteo.com](https://open-meteo.com), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), free for non-commercial use, with data of MeteoFrance, ECMWF, NOAA and DWD.
 
+# Sea level and water temperature
+
+`sea.json` has NOAA gauges and places of its models, by number. The forecasts are fetched from NOAA's Surge and Tide Operational Forecast System (STOFS-2D-Global), West Coast Operational Forecast System and CO-OPS gauges, all in the public domain.
+
 # Stars and constellation lines
 
 Packed into `www/earth-universe-cards.js` by `dev/build_sky.py` from [d3-celestial](https://github.com/ofrohn/d3-celestial) 0.7.35, under this licence:

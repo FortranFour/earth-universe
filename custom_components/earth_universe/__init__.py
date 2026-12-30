@@ -79,7 +79,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: EarthConfigEntry) -> bo
 
 async def async_remove_entry(hass: HomeAssistant, entry: EarthConfigEntry) -> None:
     """Leave nothing behind."""
-    await Store(hass, 1, f"{DOMAIN}.waves.{entry.entry_id}").async_remove()
+    for name in ("waves", "sea"):
+        await Store(hass, 1, f"{DOMAIN}.{name}.{entry.entry_id}").async_remove()
 
 
 @websocket_api.websocket_command(

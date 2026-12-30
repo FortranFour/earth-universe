@@ -1,7 +1,7 @@
 """Names used across Earth & Universe."""
 
 DOMAIN = "earth_universe"
-VERSION = "0.9.1"
+VERSION = "0.10.0"
 
 CONF_STATION = "station"
 CONF_CURRENT = "current"
@@ -9,6 +9,8 @@ CONF_WEATHER = "weather"
 CONF_SKIN = "skin"
 CONF_SOLAR = "solar"
 CONF_WAVES = "waves"
+CONF_SURGE = "surge"
+CONF_WATER = "water"
 
 AUTOMATIC = "automatic"
 NONE = "none"

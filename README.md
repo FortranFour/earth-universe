@@ -1,6 +1,6 @@
 # Earth & Universe
 
-Tides, the night sky and sunlight for Home Assistant, **calculated on your own server** from your home location. No account, no key, no cloud. Only the wave forecast is fetched, and only if you turn it on.
+Tides, the night sky and sunlight for Home Assistant, **calculated on your own server** from your home location. No account, no key, no cloud. Only the forecasts of the waves, the sea level and the water temperature are fetched, and only if you turn them on.
 
 ![The six cards in the evening, dark theme, with the week of tides and the month of the Moon open](docs/cards.png)
 
@@ -20,7 +20,7 @@ By day in a light theme, with the optional summary at the top of each card:
 | **Solar panels** | What your panels will make today and tomorrow, for the Energy dashboard and as sensors. Choose their energy meter; nothing else to fill in. |
 | **Time to sunburn** | A slider over the six skin types of the Fitzpatrick scale, and how long each can be in today's sun. Drag the start time to see how much the hour matters. |
 
-If you choose a weather entity, clouds are added to the night sky, UV and solar power, and air pressure to the tides. That part is as local as your weather is; the rest needs no network at all.
+If you choose a weather entity, clouds are added to the night sky, UV and solar power, and air pressure to the tides. That part is as local as your weather is. Apart from the forecasts you turn on, the rest needs no network at all.
 
 ## Install
 
@@ -55,6 +55,16 @@ Turn on *Wave forecast* in the options of Earth & Universe. It is the one part t
 
 It is fetched four times a day and kept through a restart. The card starts at the named place nearest home, or at the one you choose with *Start at this place*, or `spot: Scripps Pier`. Some 390 beaches, points and piers along the coast of California have names, about half a mile apart or more, most of them from the [California Coastal Commission](https://www.coastal.ca.gov/open-data/)'s list of public access. The shore between them can be tapped all the same.
 
+## Sea level and water temperature
+
+![The tide card with the expected sea level, light and dark](docs/sea.png)
+
+Tide tables know only the Moon and the Sun. Wind, air pressure and the state of the ocean can hold the sea well above or below them: at La Jolla it stood about a foot above the tables for the last two weeks of December 2026, before any storm. Turn on *Sea level forecast* in the options and the tide card shows the sea as it is expected, for a week, with the tide alone dashed. Highs, lows and the next very low tide follow it. The sensors for the tide stay as they are; *Expected sea level* and *Sea above the tide* are new ones. The forecast is from NOAA's [STOFS-2D-Global](https://registry.opendata.aws/noaa-gestofs/), near 192 gauges on US coasts and islands, and leaves out what breaking waves add at the beach.
+
+*Water temperature* is experimental and for the US West Coast: three days from NOAA's [West Coast model](https://tidesandcurrents.noaa.gov/ofs/wcofs/wcofs.html), set to what a gauge nearby measures. In December 2026 at La Jolla it was typically within 1 °F, but no better than expecting no change. Summer, with its sudden cold water, will tell. To judge for yourself, compare *Water temperature* with *Water temperature as forecast two days ago*.
+
+Neither is an official forecast. For flooding, follow the National Weather Service.
+
 ## Solar panels in the Energy dashboard
 
 1. In the options of Earth & Universe, choose your *solar panel energy meter*. If the Energy dashboard already has one, it is filled in when you first set this up.
@@ -64,7 +74,7 @@ It is fetched four times a day and kept through a restart. The card starts at th
 
 - **Tides** agree with NOAA's own predictions within about 2 minutes and 0.03 ft at La Jolla, Seattle, Boston, Honolulu, East Point and Indian Key, and within 0.1 ft of a 23 ft tide at Anchorage, where a slow high can be 7 minutes off. Outside the US they have not been compared with official tables.
 - **Tidal currents** agree with NOAA within 3 minutes and 0.03 knots at five of the seven stations compared. The weakest was Galveston, at 17 minutes and 0.15 knots.
-- Storms, wind and river flow are not in the tides or currents.
+- Storms, wind and river flow are not in the tides or currents. The sea level forecast adds wind and air pressure to the tides.
 - **Waves** are a forecast, and CDIP calls its model experimental. The heights are for water 10 to 15 m deep and are the average of the highest third of the waves, so some are bigger, and surf at the beach differs.
 - **Positions and eclipses** come from [PyEphem](https://rhodesmill.org/pyephem/), normally good to about a minute for rising and setting.
 - **UV and solar power** are for a cloudless day with typical ozone. Real values are often lower. The clouds are an estimate.
