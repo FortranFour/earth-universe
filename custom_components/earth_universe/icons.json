@@ -162,6 +162,13 @@
       },
       "water_was": {
         "default": "mdi:thermometer-check"
+      },
+      "water_trend": {
+        "default": "mdi:thermometer-water",
+        "state": {
+          "warming": "mdi:thermometer-chevron-up",
+          "cooling": "mdi:thermometer-chevron-down"
+        }
       }
     },
     "calendar": {

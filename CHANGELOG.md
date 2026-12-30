@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.1
+
+- A sensor for whether the water is *Warming*, *Steady* or *Cooling* over the next two to three days, with the water temperature forecast on. Less than 1 °F counts as steady, as the forecast is often off by that much.
+
 ## 0.10.0
 
 - New, off by default: the **expected sea level**. The tide tables know only the Moon and the Sun; wind, air pressure and a warm ocean can hold the sea a foot or more above them. Turn on *Sea level forecast* in the options and the tide card shows the sea as NOAA expects it for a week, with the tide alone as a dashed line. There are two sensors: *Expected sea level* and *Sea above the tide*. For US coasts, near the 192 gauges NOAA forecasts it for.

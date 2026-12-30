@@ -118,6 +118,11 @@ SURGE = (
 )
 WATER = (
     EarthSensorDescription(
+        key="water_trend", translation_key="water_trend", device="tides", device_class=SensorDeviceClass.ENUM,
+        options=["warming", "steady", "cooling"], value=lambda c: c.data["sea"]["water_trend"],
+        more=lambda c: {"change_c": c.data["sea"]["water_change"]},
+    ),
+    EarthSensorDescription(
         key="water", translation_key="water", device="tides", device_class=SensorDeviceClass.TEMPERATURE,
         state_class=SensorStateClass.MEASUREMENT, native_unit_of_measurement=UnitOfTemperature.CELSIUS, suggested_display_precision=1,
         value=lambda c: c.data["sea"]["water"],

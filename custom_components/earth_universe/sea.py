@@ -35,6 +35,8 @@ SETTLING = 4
 # The model's water is forecast from 3:00 UTC, here for every third hour of three days.
 STEP, STEPS = 3 * HOUR, 25
 KEEP_RUNS = 5
+# A smaller change than this, in °C, is within what the forecast is usually off by.
+STEADY = 0.55
 
 
 class SeaError(WavesError):

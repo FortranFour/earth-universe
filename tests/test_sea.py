@@ -109,6 +109,7 @@ async def test_the_sea_and_its_temperature(home, hass_ws_client, aioclient_mock,
     ahead = home.states.get("sensor.tides_water_temperature_in_two_days").state
     assert ahead == "unknown" or 65 < float(ahead) < 69
     assert home.states.get("sensor.tides_water_temperature_as_forecast_two_days_ago").state == "unknown"
+    assert home.states.get("sensor.tides_water_temperature_trend").state == "cooling"
     assert -2.0 < got["water"][0] < -0.8 and now + 86400 < got["water"][1] < now + 3 * 86400
 
     # A restart needs no surge again, as there is no newer run.
@@ -143,6 +144,14 @@ async def test_when_it_cannot_be_had(home, hass_ws_client, aioclient_mock, more)
     got = await card(home, hass_ws_client)
     assert got["water"] is None and (got["surge"] is None) == ("down" in more)
     assert got["heights"] and home.states.get("sensor.tides_water_temperature_in_two_days").state == "unknown"
+
+
+@pytest.mark.parametrize(("drop", "trend"), [(0.4, "steady"), (-2.0, "warming")])
+async def test_the_trend(home, aioclient_mock, drop, trend):  # noqa: F811
+    noaa(aioclient_mock, drop=drop)
+    await start(home, water=True)
+    await settle(home)
+    assert home.states.get("sensor.tides_water_temperature_trend").state == trend
 
 
 async def test_without_a_gauge(home, hass_ws_client, aioclient_mock):  # noqa: F811

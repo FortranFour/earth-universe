@@ -224,6 +224,7 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """What the sensors show."""
         above = sea.surge_at(self.surge, now) if self.surge_on else None
         height = self.tide.height(now) if self.tide else None
+        change = self._water_change(now)
         latest = self.measured[-1] if self.measured and now - self.measured[-1][0] < 3 * 3600 else None
 
         def water(when: float, before: float) -> float | None:
@@ -236,6 +237,9 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "above": None if above is None else round(above, 3),
             "level": None if above is None or height is None else round(height + above, 3),
             "water": latest[1] if latest else None,
+            "water_change": None if change is None else round(change[0], 2),
+            "water_trend": None if change is None else "steady" if abs(change[0]) < sea.STEADY
+            else "warming" if change[0] > 0 else "cooling",
             "water_ahead": water(now + 2 * DAY, now),
             "water_was": water(now, now - 2 * DAY),
         }
@@ -555,15 +559,19 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         skip = max(0, int((start - kept["start"]) // sea.HALF_HOUR))
         return {"start": kept["start"] + skip * sea.HALF_HOUR, "step": sea.HALF_HOUR, "above": kept["surge"][skip:]}
 
-    def _water_card(self, now: float) -> list[float] | None:
-        """How many degrees C the water should change, and by when."""
+    def _water_change(self, now: float) -> tuple[float, float] | None:
+        """How many degrees C the water should change in the next two or three days, and by when."""
         run = self.water[-1] if self.water_on and self.water else None
         if not run or (today := sea.water_at(run, now)) is None:
             return None
         end = run["run"] + (sea.STEPS - 1) * sea.STEP
         # The means of the last hours, as it goes up and down a little with the Sun and the tide.
         last = sum(run["water"][-4:]) / 4
-        return [round(last - today, 1), end - 4.5 * 3600] if end - now > DAY else None
+        return (last - today, end - 4.5 * 3600) if end - now > DAY else None
+
+    def _water_card(self, now: float) -> list[float] | None:
+        change = self._water_change(now)
+        return [round(change[0], 1), change[1]] if change else None
 
     def current_card(self) -> dict[str, Any] | None:
         """The current from yesterday to three days ahead, every 10 minutes."""

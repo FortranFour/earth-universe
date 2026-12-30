@@ -263,6 +263,14 @@
       },
       "water_was": {
         "name": "Water temperature as forecast two days ago"
+      },
+      "water_trend": {
+        "name": "Water temperature trend",
+        "state": {
+          "warming": "Warming",
+          "steady": "Steady",
+          "cooling": "Cooling"
+        }
       }
     },
     "calendar": {
