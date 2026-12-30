@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 import json
 from pathlib import Path
 import re
+from statistics import fmean, median
 from typing import Any
 
 import aiohttp
@@ -32,6 +33,10 @@ SURGE_EVERY, WATER_EVERY = 3 * HOUR, HOUR
 HALF_HOUR = 1800
 # The first two hours of a run are still settling.
 SETTLING = 4
+# NOAA sets each gauge's forecast to what it measured lately, which fades over two days. A faulty
+# gauge spoils that. It shows as a jump that neither its neighbors nor the run before have.
+NEIGHBORS, NEIGHBOR_REACH = 3, 250
+JUMP, FADED = 0.2, 96
 # The model's water is forecast from 3:00 UTC, here for every third hour of three days.
 STEP, STEPS = 3 * HOUR, 25
 KEEP_RUNS = 5
@@ -52,7 +57,11 @@ def near(latitude: float, longitude: float) -> dict[str, list[Any] | None]:
         best = min(table[name], key=lambda row: distance_km(latitude, longitude, row[1], row[2]))
         return best if distance_km(latitude, longitude, best[1], best[2]) <= reach else None
 
-    return {"surge": closest("surge", SURGE_REACH), "water": closest("water", WATER_REACH),
+    surge = closest("surge", SURGE_REACH)
+    others = sorted(
+        (distance_km(surge[1], surge[2], row[1], row[2]), row[0]) for row in table["surge"] if row[0] != surge[0]
+    ) if surge else []
+    return {"surge": surge, "beside": [code for km, code in others[:NEIGHBORS] if km < NEIGHBOR_REACH], "water": closest("water", WATER_REACH),
             "gauge": closest("gauges", GAUGE_REACH)}
 
 
@@ -73,8 +82,54 @@ def read_shef(text: str, code: str) -> tuple[int, list[float]]:
     return int(start.timestamp()), values
 
 
+def _from_neighbors(text: str, code: str, beside: list[str], count: int) -> list[float] | None:
+    """What the gauges beside it make of the next days, with the usual difference between them."""
+    rows = []
+    for other in beside:
+        try:
+            rows.append(read_shef(text, other)[1])
+        except SeaError:
+            continue
+    if len(rows) < 2 or min(map(len, rows)) < count:
+        return None
+    own = read_shef(text, code)[1]
+    around = [median(row[i] for row in rows) for i in range(count)]
+    # An hour to both sides, as the values of some gauges are restless.
+    around = [fmean(around[max(0, i - 2) : i + 3]) for i in range(count)]
+    usual = median(own[i] - around[i] for i in range(FADED, count))
+    return [v + usual for v in around]
+
+
+async def _read_run(session: aiohttp.ClientSession, run: float) -> str | None:
+    """The file of one run, if it is there."""
+    when = datetime.fromtimestamp(run, UTC)
+    try:
+        return await (await get(session, SURGE.format(day=when.strftime("%Y%m%d"), hour=when.hour))).text()
+    except aiohttp.ClientResponseError as err:
+        if err.status in (403, 404):
+            return None
+        raise
+
+
+async def _mend(session: aiohttp.ClientSession, text: str, code: str, beside: list[str], run: float) -> list[float]:
+    """The values of a run, without the first two days of a faulty gauge."""
+    values = read_shef(text, code)[1]
+    expected = _from_neighbors(text, code, beside, len(values))
+    first = range(SETTLING, SETTLING + 12)
+    if expected is None or abs(fmean(values[i] - expected[i] for i in first)) < JUMP:
+        return values
+    # A storm can come to one place only, but then the run before knew of it.
+    before = await _read_run(session, run - 6 * HOUR)
+    if before is None:
+        return values
+    was = read_shef(before, code)[1]
+    if abs(fmean(values[i] - was[i + 12] for i in first)) < JUMP:
+        return values
+    return [e if i < FADED and abs(v - e) > 0.08 else v for i, (v, e) in enumerate(zip(values, expected, strict=True))]
+
+
 async def fetch_surge(
-    session: aiohttp.ClientSession, code: str, now: float, kept: dict[str, Any] | None
+    session: aiohttp.ClientSession, code: str, beside: list[str], now: float, kept: dict[str, Any] | None
 ) -> dict[str, Any] | None:
     """The newest run, or None if the one that is kept is still the newest."""
     newest = now // (6 * HOUR) * 6 * HOUR
@@ -82,14 +137,10 @@ async def fetch_surge(
     for run in (newest - i * 6 * HOUR for i in range(5)):
         if kept and kept["run"] >= run:
             return None
-        when = datetime.fromtimestamp(run, UTC)
-        try:
-            text = await (await get(session, SURGE.format(day=when.strftime("%Y%m%d"), hour=when.hour))).text()
-        except aiohttp.ClientResponseError as err:
-            if err.status in (403, 404):
-                continue
-            raise
-        start, values = read_shef(text, code)
+        if (text := await _read_run(session, run)) is None:
+            continue
+        start = read_shef(text, code)[0]
+        values = await _mend(session, text, code, beside, run)
         series = {start + i * HALF_HOUR: round(v, 3) for i, v in enumerate(values) if i >= SETTLING}
         # What was forecast for the hours gone by stays for the start of the curve.
         first = min(series)

@@ -37,15 +37,17 @@ ABOVE = """0.05 0.48 0.90 0.87 0.84
 ROWS = [row.split() for row in ABOVE.split("\n")]
 
 
-def shef(run):
-    """The file for all gauges, here three."""
+def shef(run, faulty=False, storm=False):
+    """The file for all gauges, here three. The one at La Jolla may be faulty, or alone in a storm."""
     when = datetime.fromtimestamp(run, UTC)
     out = [":SHEF ENCODED 30 MINUTE WATER LEVEL MODEL GUIDANCE", ":TIME ZONE IS UTC"]
     for code, more in (("SDBC1", 1), ("LJAC1", 0), ("OHBC1", 2)):
         head = f".E {code} {when:%Y%m%d} Z DH{when:%H}00/DC{when:%m%d%H}00/HMIFC/DIN30/"
         for i, row in enumerate(ROWS):
             start = head if not i else f".E{i}  "
-            out.append(start + "/".join(f"{float(v) + more:9.2f}" for v in row))
+            hours = [0 if not i else (5 + (i - 1) * 12 + j) / 2 for j in range(len(row))]
+            extra = [2.0 * max(0.0, 1 - h / 36) if code == "LJAC1" and (faulty or storm) else 0.0 for h in hours]
+            out.append(start + "/".join(f"{float(v) + more + e:9.2f}" for v, e in zip(row, extra, strict=True)))
     return "\n".join(out) + "\n"
 
 

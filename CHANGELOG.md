@@ -3,6 +3,7 @@
 ## 0.10.1
 
 - A sensor for whether the water is *Warming*, *Steady* or *Cooling* over the next two to three days, with the water temperature forecast on. Less than 1 °F counts as steady, as the forecast is often off by that much.
+- The sea level forecast of a gauge that is faulty is set right. NOAA starts each forecast from what the gauge measured, so a broken gauge spoils the first two days. If it jumps away from the gauges beside it and from the run before, theirs are used until it settles.
 
 ## 0.10.0
 

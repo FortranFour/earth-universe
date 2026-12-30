@@ -20,14 +20,15 @@ WATER = re.compile(r"^https://opendap\.co-ops\.nos\.noaa\.gov/.*")
 GAUGE = re.compile(r"^https://api\.tidesandcurrents\.noaa\.gov/.*")
 
 
-def noaa(mock, late=8, down=False, gauge=True, **more):
+def noaa(mock, late=8, down=False, gauge=True, faulty=0, **more):
     """A run is there some hours after its time."""
     async def surge(method, url, data):
         day, hour = re.search(r"glo\.(\d{8})/.*\.t(\d\d)z", str(url)).groups()
         run = datetime.strptime(day + hour, "%Y%m%d%H").replace(tzinfo=UTC).timestamp()
+        newest = (dt_util.utcnow().timestamp() - late * 3600) // 21600 * 21600
         if down or dt_util.utcnow().timestamp() < run + late * 3600:
             return AiohttpClientMockResponse(method, url, status=503 if down else 404)
-        return AiohttpClientMockResponse(method, url, text=shef(run))
+        return AiohttpClientMockResponse(method, url, text=shef(run, faulty=run >= newest - 6 * 3600 * (faulty - 1) if faulty else False))
 
     async def temperature(method, url, data):
         day = datetime.strptime(re.search(r"t03z\.(\d{8})", str(url))[1], "%Y%m%d").replace(tzinfo=UTC).timestamp()
@@ -74,7 +75,23 @@ def test_what_is_near():
     here = sea.near(32.8669, -117.2571)
     assert here["surge"][0] == "LJAC1" and here["gauge"][0] == 9410230 and here["water"][0] == 12
     assert sea.near(40.70, -74.01)["surge"][0] == "BATN6" and sea.near(40.70, -74.01)["water"] is None
-    assert sea.near(51.5, 0.0) == {"surge": None, "water": None, "gauge": None}
+    assert sea.near(51.5, 0.0) == {"surge": None, "beside": [], "water": None, "gauge": None}
+
+
+@pytest.mark.parametrize(("runs", "mended"), [(0, False), (1, True), (2, False)])
+async def test_a_faulty_gauge(home, hass_ws_client, aioclient_mock, runs, mended):  # noqa: F811
+    """One run that jumps is mended from the gauges beside it. If the run before had it too, it is a storm."""
+    noaa(aioclient_mock, faulty=runs)
+    await start(home, surge=True)
+    await settle(home)
+    above = (await card(home, hass_ws_client))["surge"]["above"]
+    whole = [float(v) * 0.3048 for row in ROWS for v in row][4:]
+    off = [abs(a - b) for a, b in zip(above, whole, strict=True)]
+    assert (max(off) < 0.09) == (mended or not runs)
+    if not runs:
+        assert max(off) < 0.001
+    if runs == 2:
+        assert max(off) > 0.5
 
 
 async def test_nothing_is_fetched_unless_chosen(home, hass_ws_client, aioclient_mock):  # noqa: F811

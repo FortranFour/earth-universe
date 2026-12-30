@@ -185,7 +185,9 @@ class EarthCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_read_surge(self, now: float) -> None:
         """If it fails, what is there serves for as long as it reaches."""
         try:
-            found = await sea.fetch_surge(async_get_clientsession(self.hass), self.sea_near["surge"][0], now, self.surge)
+            found = await sea.fetch_surge(
+                async_get_clientsession(self.hass), self.sea_near["surge"][0], self.sea_near["beside"], now, self.surge
+            )
         except (aiohttp.ClientError, TimeoutError, waves.WavesError, ValueError) as err:
             _LOGGER.debug("No sea level forecast: %s", err)
             self._surge_next = now + waves.RETRY
