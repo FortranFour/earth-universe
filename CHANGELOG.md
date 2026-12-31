@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.12.0
+
+- The map along the shore on the wave card is shaded: the stronger the color, the higher the land and the deeper the sea. The lines alone did not say which way was up. A few heights and depths are written where there is room.
+
 ## 0.11.2
 
 - The cards no longer jump while you slide over a chart. A line that sometimes needed a second row pushed everything below it down and up again. It now keeps the room of its longest wording, on all the cards.

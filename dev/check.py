@@ -62,6 +62,9 @@ with sync_playwright() as p:
             check(f"{name}: touch {chart}", tips, lambda t: want in t)
             if name == "light":
                 print("     ", tips)
+        shore = "page.children[5].shadowRoot.querySelector('svg[data-drag=shore]')"
+        check(f"{name}: land and sea are shaded", page.evaluate(f"[...{shore}.querySelectorAll('g[fill-rule] path')].filter(p=>p.getAttribute('d').endsWith('Z')).length"), lambda n: n >= 6)
+        check(f"{name}: a height and a depth are written", page.evaluate(f"[...{shore}.querySelectorAll('text')].map(t=>t.textContent).join(' | ')"), lambda t: " deep" in t)
         burn = "page.children[4].shadowRoot"
         page.evaluate(f"(()=>{{const i={burn}.querySelector('input');i.value=1;i.dispatchEvent(new Event('input',{{bubbles:true}}))}})()")
         first = page.evaluate(f"{burn}.querySelector('.big').textContent")

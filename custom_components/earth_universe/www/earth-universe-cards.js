@@ -1416,12 +1416,14 @@ const WINDS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW
 const wind = (deg) => WINDS[Math.round(deg / 22.5) % 16];
 
 // Lines of equal height through a grid of bytes, as one path for each level, in the grid's meters.
-function contours(map, levels) {
+// With `out`, what lies beyond the grid counts as that byte: every line then closes, and can be filled.
+function contours(map, levels, out) {
   const { wide, step } = map;
   let all = Array.from(atob(map.heights), (v) => v.charCodeAt(0));
   const high = all.length / wide;
   // The bytes are whole numbers, so gentle slopes have steps: these are evened out.
   for (const by of [1, wide, 1, wide]) all = all.map((v, i) => (v && all[i - by] && all[i + by] ? (all[i - by] + 2 * v + all[i + by]) / 4 : v));
+  if (out != null) all = all.map((v, i) => (v && i % wide && i % wide < wide - 1 && i >= wide && i < all.length - wide ? v : out));
   const z = (i, j) => all[j * wide + i];
   return levels.map((level) => {
     // Every line crosses the sides of the grid's squares: ends that meet are joined by the side's number.
@@ -1430,7 +1432,7 @@ function contours(map, levels) {
     for (let j = 0; j < high - 1; j += 1) {
       for (let i = 0; i < wide - 1; i += 1) {
         const c = [z(i, j), z(i + 1, j), z(i + 1, j + 1), z(i, j + 1)];
-        if (!(c[0] && c[1] && c[2] && c[3])) continue;
+        if (out == null && !(c[0] && c[1] && c[2] && c[3])) continue;
         const at = 2 * (j * wide + i);
         const sides = [at, at + 3, at + 2 * wide, at + 1];
         const cut = sides.filter((_, n) => (c[n] < level) !== (c[(n + 1) % 4] < level));
@@ -1723,7 +1725,7 @@ class WaveCard extends EarthCard {
       <div><div class="label">Forecast high, ${days} days</div><div class="value">${html(`${short(peak)} ${this._format({ hour: 'numeric' })(peak)}`)}, ${this._high(top_)}</div></div></div>
       <svg data-drag="waves" viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Wave height">${s}</svg>
       <div class="legend">${seen ? '<span><i style="background:#878787"></i>Estimated from buoys</span>' : ''}<span><i style="background:#257de0"></i>Forecast</span><span><i style="background:repeating-linear-gradient(90deg,#00a888 0 5px,transparent 5px 8px)"></i>Forecast swell from far away</span></div>
-      ${steady(tip, [idle, said(this._longest.day, this._longest.clock, this._high(top_), 'WNW', Math.max(...spot.period), this._high(Math.max(...spot.swell)))], ['div', 'tip', 'margin-top:6px'])}${this._record(d) ? '<div class="choice" style="justify-content:center"><button data-act="past">Look back</button></div>' : ''}${d.shore.length ? this._shoreline(d, W, this._along(d, now, at, px == null, t0, t1), chosen) : ''}<div class="note">${feet ? source : source.replace('30 to 50 ft', '10 to 15 m')}${d.shore.length && d.relief ? ` The faint lines are the land every ${this._drawn.every} ${feet ? 'ft' : 'm'}, and the sea floor ${this._drawn.sea.join(', ').replace(/, (\d+)$/, ' and $1')} ${feet ? 'ft' : 'm'} deep.` : ''}</div>`;
+      ${steady(tip, [idle, said(this._longest.day, this._longest.clock, this._high(top_), 'WNW', Math.max(...spot.period), this._high(Math.max(...spot.swell)))], ['div', 'tip', 'margin-top:6px'])}${this._record(d) ? '<div class="choice" style="justify-content:center"><button data-act="past">Look back</button></div>' : ''}${d.shore.length ? this._shoreline(d, W, this._along(d, now, at, px == null, t0, t1), chosen) : ''}<div class="note">${feet ? source : source.replace('30 to 50 ft', '10 to 15 m')}${d.shore.length && d.relief ? ` The stronger the color, the higher the land and the deeper the sea. The lines are the land every ${this._drawn.every} ${feet ? 'ft' : 'm'}, and the sea floor ${this._drawn.sea.join(', ').replace(/, (\d+)$/, ' and $1')} ${feet ? 'ft' : 'm'} deep.` : ''}</div>`;
   }
 
   // The lines of the map: the land in even steps, the sea floor closer together where it is shallow.
@@ -1748,7 +1750,26 @@ class WaveCard extends EarthCard {
       if (i > from) wet += `M${x + (from - row * wide - 0.5) * step} ${y + (row - 0.5) * step}h${(i - from) * step}v${step * 1.03}h${(from - i) * step}Z`;
       if (i > from) i -= 1;
     }
-    this._drawn = { from: d.relief, feet, every, sea, wet, land: contours(d.relief, land.map((v) => code(v) + 0.01)).join(''), floor: contours(d.relief, sea.map((v) => code(-v) + 0.01)).join('') };
+    // Past the edge of what is known at sea the shading goes on with the last depth.
+    const more = 60;
+    const filled = new Uint8Array(raw.length + more * wide);
+    for (let i = 0; i < raw.length; i += 1) filled[i + more * wide] = raw.charCodeAt(i);
+    const past = [];
+    for (let i = filled.length - wide - 1; i >= 0; i -= 1) if (!filled[i] && filled[i + wide] && filled[i + wide] < 128) { filled[i] = filled[i + wide]; past.push(i); }
+    // Evened out, so that no edge looks like a real one.
+    const soft = Float32Array.from(filled);
+    for (let n = 0; n < 120; n += 1) {
+      for (const i of past) {
+        let sum = 0;
+        for (const p of [i + wide, i - wide, i % wide ? i - 1 : i, i % wide < wide - 1 ? i + 1 : i]) { const v = p < 0 ? 0 : soft[p]; sum += v && v < 128 ? v : soft[i]; }
+        soft[i] = sum / 4;
+      }
+    }
+    for (const i of past) filled[i] = Math.round(soft[i]);
+    const full = { ...d.relief, y: y - more * step, heights: btoa(Array.from(filled, (v) => String.fromCharCode(v)).join('')) };
+    this._drawn = { from: d.relief, feet, every, sea, wet, land: contours(d.relief, land.map((v) => code(v) + 0.01)).join(''), floor: contours(d.relief, sea.map((v) => code(-v) + 0.01)).join(''),
+      hills: contours(full, land.map((v) => code(v) + 0.01), 1), deeps: contours(full, sea.map((v) => code(-v) + 0.01), 255),
+      height: (i) => { const v = raw.charCodeAt(i); return v ? (Math.sign(v - 128) * ((v - 128) / 3) ** 2) / (feet ? 0.3048 : 1) : null; }, count: raw.length };
     return this._drawn;
   }
 
@@ -1840,6 +1861,39 @@ class WaveCard extends EarthCard {
       <div class="note">${html(score)}</div>${d.shore.length ? this._shoreline(d, W, along, chosen) : ''}<div class="note">The estimates are by CDIP, Scripps Institution of Oceanography: its model with what buoys measured. Nothing is measured at the beach itself.</div>`;
   }
 
+  // How deep and how high, written once or twice where there is room.
+  _heights(d, map, { W, H, k, side, x0, y0, roof, names, ground, bars }) {
+    const key = [W, H, roof, k, names.map((n) => `${n.i}${n.row}`), bars.map((b) => Math.round(b[1]))].join();
+    if (this._marks?.key === key && this._marks.map === map) return this._marks.text;
+    const { x, y, step, wide } = d.relief;
+    const taken = names.filter((n) => n.row != null).flatMap((n) => [[n.x - n.half, ground + 12 + 27 * n.row, n.x + n.half, ground + 42 + 27 * n.row], [n.px - 3, n.py, n.px + 3, ground + 8], [Math.min(n.px, n.x) - 3, ground + 8, Math.max(n.px, n.x) + 3, ground + 16 + 27 * n.row]]);
+    for (const [px, up, low] of bars) taken.push([px - 4, up - 4, px + 4, low + 4]);
+    taken.push([0, 0, W, 20]);
+    const [high, deep, tops, n0] = [[], [], [0, 0], 20];
+    for (let i = 0; i < map.count; i += 1) {
+      const v = map.height(i);
+      const px = side + (x + (i % wide) * step - x0) * k;
+      const py = roof + (y + Math.floor(i / wide) * step - y0) * k;
+      const half = v > 0 ? 17 : 33;
+      if (v > 0 && py > n0) { const s = px < W / 2 ? 0 : 1; tops[s] = Math.max(tops[s], v); }
+      if (v == null || Math.abs(v) < 30 || px < half + 4 || px > W - half - 4 || py < 24 || py > H - 16) continue;
+      if (taken.some(([a, b, c, e]) => px + half > a && px - half < c && py + 13 > b && py - 9 < e)) continue;
+      (v > 0 ? high : deep).push([Math.abs(v), px, py]);
+    }
+    const best = (list) => list.reduce((a, b) => (a && a[0] >= b[0] ? a : b), null);
+    // A height is only worth writing near the top of the land around it.
+    const good = high.filter(([v, px]) => v > 0.72 * tops[px < W / 2 ? 0 : 1]);
+    const top = best(good);
+    const other = top && best(good.filter((p) => Math.abs(p[1] - top[1]) > W * 0.42));
+    const most = Math.max(0, ...deep.map((p) => p[0]));
+    const low = deep.filter((p) => p[0] > 0.6 * most).reduce((a, b) => (a && a[2] >= b[2] ? a : b), null);
+    const unit = this._feet ? 'ft' : 'm';
+    const say = ([v, px, py], text) => `<text class="halo" x="${px.toFixed(1)}" y="${(py + 4).toFixed(1)}" text-anchor="middle" font-size="11" opacity="0.9">${text(Math.round(v / 10) * 10)}</text>`;
+    const text = [top, other].filter(Boolean).map((p) => say(p, (v) => `${v} ${unit}`)).join('') + (low ? say(low, (v) => `${v} ${unit} deep`) : '');
+    this._marks = { key, map, text };
+    return text;
+  }
+
   // The shore as seen from the land: the sea is up, and the bars stand where the waves are.
   _shoreline(d, W, along, chosen) {
     shore = d.spots.map((spot) => spot.name).filter(Boolean);
@@ -1876,16 +1930,18 @@ class WaveCard extends EarthCard {
     const H = ground + 30 + 27 * rows.length + 4;
     const color = (v) => { const f = clamp(v / 490, 0, 1); return `rgb(${[158, 202, 245].map((c, i) => Math.round(c + ([13, 71, 161][i] - c) * f)).join(',')})`; };
     const over = this._over != null && this._over < d.spots.length ? this._over : null;
-    let s = `<path d="${shape}L${W} ${dot(coast.at(-1))[1]}V${H}H0V${dot(coast[0])[1]}Z" fill="#a89f86" opacity="0.28"/>`;
+    let s = `<path d="${shape}L${W} ${dot(coast.at(-1))[1]}V${H}H0V${dot(coast[0])[1]}Z" fill="#b9a777" opacity="0.2"/>`;
     const map = this._map(d, this._feet);
     if (map) s += `<path d="${map.wet}" transform="translate(${side - x0 * k} ${roof - y0 * k}) scale(${k})" fill="color-mix(in srgb, #257de0 8%, var(--ha-card-background, var(--card-background-color, #fff)))"/>`;
+    // Each step up or down lays one more pale coat over the last.
+    if (map) s += `<g transform="translate(${side - x0 * k} ${roof - y0 * k}) scale(${k})" fill-rule="evenodd" pointer-events="none">${map.deeps.map((p) => `<path d="${p}" fill="#1f5fc4" opacity="0.055"/>`).join('')}${map.hills.map((p) => `<path d="${p}" fill="#94682a" opacity="0.085"/>`).join('')}</g>`;
     if (map) s += `<g transform="translate(${side - x0 * k} ${roof - y0 * k}) scale(${k})" fill="none" stroke-linejoin="round" pointer-events="none"><path d="${map.floor}" stroke="#257de0" stroke-width="0.8" opacity="0.32" vector-effect="non-scaling-stroke"/><path d="${map.land}" stroke="#8a7a52" stroke-width="0.8" opacity="0.42" vector-effect="non-scaling-stroke"/></g>`;
     const wide = clamp((0.62 * (W - 2 * pad)) / d.spots.length, 2, 6);
     place.forEach(([px, py], i) => {
       const v = along.level(i);
       const h = Math.max(1, v * tall);
       const on = i === chosen || i === over;
-      s += `<rect x="${(px - wide / 2).toFixed(1)}" y="${(roof + py - h).toFixed(1)}" width="${wide.toFixed(1)}" height="${h.toFixed(1)}" rx="1.5" fill="${on ? '#f47230' : color(v)}"/>`;
+      s += `<rect x="${(px - wide / 2).toFixed(1)}" y="${(roof + py - h).toFixed(1)}" width="${wide.toFixed(1)}" height="${h.toFixed(1)}" rx="1.5" fill="${on ? '#f47230' : color(v)}" stroke="var(--card-background-color, #fff)" stroke-width="1" paint-order="stroke"/>`;
     });
     // The Golden Gate and the harbors have no shore to draw.
     const parts = [];
@@ -1901,6 +1957,7 @@ class WaveCard extends EarthCard {
       s += `<circle cx="${n.px}" cy="${n.py}" r="3" fill="${n.i === chosen ? '#f47230' : 'var(--primary-text-color)'}" stroke="var(--card-background-color, #fff)" stroke-width="1.5"/>`;
       if (n.row != null) s += `<text class="halo strong" x="${n.x}" y="${ty}" text-anchor="middle">${html(n.text)}</text><text class="halo" x="${n.x}" y="${ty + 12}" text-anchor="middle">${this._high(along.level(n.i), 0)}</text>`;
     }
+    if (map) s += this._heights(d, map, { W, H, k, side, x0, y0, roof, names, ground, bars: place.map(([px, py], i) => [px, roof + py - along.peak(i) * tall, roof + py]) });
     const bearing = (Math.atan2(last[0] - first[0], last[1] - first[1]) / RAD + 360) % 360;
     const far = compass(bearing);
     const near = compass(bearing + 180);
