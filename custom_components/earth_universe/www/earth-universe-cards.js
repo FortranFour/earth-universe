@@ -28,6 +28,13 @@ const morph = (from, to) => {
   old.slice(next.length).forEach((a) => a.remove());
 };
 
+// A line that changes under a sliding finger keeps the room of its longest wording, or all below would jump.
+// The first is what it says now, the rest what it may say; `as` is its tag, class and style.
+const steady = (now, others = [], [tag, kind, style] = ['div', 'tip', '']) => {
+  const most = [now, ...others].reduce((a, b) => (b.length >= a.length ? b : a));
+  return `<${tag} class="steady ${kind}"${style ? ` style="${style}"` : ''} data-room="${html(most)}"><span>${html(now)}</span></${tag}>`;
+};
+
 const STYLE = `
   :host { display: block; }
   ha-card { padding: 16px 12px 12px; color: var(--primary-text-color); overflow: hidden; }
@@ -38,6 +45,9 @@ const STYLE = `
   .label, .tip, .note { font-size: 12px; line-height: 16px; color: var(--secondary-text-color); }
   .value { font-size: 17px; line-height: 22px; font-weight: 500; }
   .tip { text-align: center; min-height: 16px; margin-top: 2px; }
+  .steady { display: grid; }
+  .steady > span, .steady::after { grid-area: 1 / 1; min-width: 0; }
+  .steady::after { content: attr(data-room); visibility: hidden; }
   .note { margin: 8px 4px 0; }
   svg { display: block; width: 100%; touch-action: pan-y; user-select: none; -webkit-user-select: none; overflow: hidden; }
   svg[data-drag] { cursor: crosshair; }
@@ -245,6 +255,17 @@ class EarthCard extends HTMLElement {
 
   _clock(s) { return s == null ? '–' : this._format({ hour: 'numeric', minute: '2-digit' })(s); }
 
+  // The longest a weekday, a time and a date can be, for the room of a line. No digit is wider than a 0, and AM is wider than PM.
+  get _longest() {
+    const most = (n, step, name) => Array.from({ length: n }, (_, i) => name(i * step)).reduce((a, b) => (b.length > a.length ? b : a));
+    this._formats ??= {};
+    return this._formats.longest ??= {
+      day: most(7, DAY, this._format({ weekday: 'long' })),
+      clock: most(24, HOUR, (t) => this._clock(t)).replace(/\d/g, '0').replace('PM', 'AM'),
+      date: most(24, 15 * DAY + HOUR, this._format({ month: 'long', day: 'numeric' })).replace(/\d/g, '0'),
+    };
+  }
+
   _hourOf(s) {
     const [h, m] = this._format({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })(s).split(':').map(Number);
     return h + m / 60;
@@ -439,13 +460,14 @@ class TideCard extends EarthCard {
         <text class="halo" x="${cx}" y="${cy + (isHigh ? -8 : 29)}" text-anchor="middle">${this._length(v)}</text>`;
     }
     s += `<circle cx="${nx}" cy="${y(height(now) * unit)}" r="5.5" fill="#f47230"/>${this._nowBox(nx, 3, now, W)}`;
-    let tip = d.surge ? `${html(d.station)}. Dashed: the tide alone.` : `Predicted tide, ${html(d.station)}. Touch the curve for any time.`;
+    const idle = d.surge ? `${d.station}. Dashed: the tide alone.` : `Predicted tide, ${d.station}. Touch the curve for any time.`;
+    let tip = idle;
     if (this._at) {
       const px = clamp(this._at.x, left, right);
       const t = t0 + ((px - left) / (right - left)) * (t1 - t0);
       const part = percent(t);
       s += `<line class="cursor" x1="${px}" x2="${px}" y1="${top - 6}" y2="${bottom}"/><circle cx="${px}" cy="${y(height(t) * unit)}" r="4" fill="var(--primary-text-color)"/>`;
-      tip = html(`${this._format({ weekday: 'long' })(t)} ${this._clock(t)}: ${this._length(height(t))}${d.surge ? `, ${this._offTide(this._above(d, t))}` : part === null ? '' : `, ${part}% max`}`);
+      tip = `${this._format({ weekday: 'long' })(t)} ${this._clock(t)}: ${this._length(height(t))}${d.surge ? `, ${this._offTide(this._above(d, t))}` : part === null ? '' : `, ${part}% max`}`;
     }
     const pool = pools.length ? `<div class="note">Next very low tide in daylight: ${html(`${this._format({ weekday: 'short', month: 'short', day: 'numeric' })(pools[0][0])}, ${this._clock(pools[0][0])}`)}, ${this._length(pools[0][1])}${d.surge && Math.abs(this._above(d, pools[0][0]) ?? 0) >= 0.03 ? ` (${this._length(pools[0][1] + this._above(d, pools[0][0]))} expected)` : ''}.</div>` : '';
     const next = turns.find((t) => t[0] > now);
@@ -456,7 +478,7 @@ class TideCard extends EarthCard {
       ? `<div class="note">${lift > 0 ? 'Low' : 'High'} air pressure may be ${lift > 0 ? 'raising' : 'lowering'} the sea by about ${this._length(Math.abs(lift))}.</div>` : '';
     return `<div class="facts"><div><div class="label">Now, ${rising ? 'rising' : 'falling'}</div><div class="value">${this._length(height(now))} ${rising ? '↑' : '↓'}</div></div>
       ${next ? `<div><div class="label">${next[2] ? 'High' : 'Low'} tide in ${Math.floor(minutes / 60)}h ${minutes % 60}m</div><div class="value">${html(this._clock(next[0]))}, ${this._length(next[1])}</div></div>` : ''}</div>
-      <svg data-drag="tide" viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Tide curve">${s}</svg><div class="tip">${tip}</div>${this._seaNote(d, now)}<div class="row"><div>${pool}</div><button data-act="week" aria-pressed="${week}">Week</button></div>${week && pools.some((p) => p[0] < t1) ? '<div class="legend"><span><i style="background:#00a888;width:9px;height:9px;border-radius:50%"></i>Very low, in daylight</span></div>' : ''}${pressure}${d.free ? '' : '<div class="note">This station’s data is for non-commercial use (TICON-4, CC BY-NC 4.0).</div>'}`;
+      <svg data-drag="tide" viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Tide curve">${s}</svg>${steady(tip, [idle, `${this._longest.day} ${this._longest.clock}: ${this._length(-1)}, ${d.surge ? this._offTide(-0.5) : '100% max'}`])}${this._seaNote(d, now)}<div class="row"><div>${pool}</div><button data-act="week" aria-pressed="${week}">Week</button></div>${week && pools.some((p) => p[0] < t1) ? '<div class="legend"><span><i style="background:#00a888;width:9px;height:9px;border-radius:50%"></i>Very low, in daylight</span></div>' : ''}${pressure}${d.free ? '' : '<div class="note">This station’s data is for non-commercial use (TICON-4, CC BY-NC 4.0).</div>'}`;
   }
 }
 
@@ -561,7 +583,7 @@ class CurrentCard extends EarthCard {
     return `<div class="facts"><div><div class="label">Now${Math.abs(v) >= 0.1 && toward != null ? `, toward the ${compass(toward)}` : ''}</div><div class="value">${kind(v)}, ${kn(v)}</div></div>
       ${next ? `<div><div class="label">Slack water in ${Math.floor(minutes / 60)}h ${minutes % 60}m</div><div class="value">${html(this._clock(next[0]))}</div></div>` : ''}</div>
       <svg data-drag="current" viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Tidal current">${s}</svg>
-      <div class="legend"><span><i style="background:${FLOW.flood}"></i>Flood, coming in</span><span><i style="background:${FLOW.ebb}"></i>Ebb, going out</span></div><div class="tip">${html(tip)}</div>
+      <div class="legend"><span><i style="background:${FLOW.flood}"></i>Flood, coming in</span><span><i style="background:${FLOW.ebb}"></i>Ebb, going out</span></div>${steady(tip, [`${this._longest.day} ${this._longest.clock}: flood, ${kn(8.8)}`])}
       <div class="note">Predicted at ${html(d.station)}${away}. The next channel may differ. Not for navigation.</div>`;
   }
 }
@@ -1029,7 +1051,11 @@ class SkyCard extends EarthCard {
     const list = [...up, ...behind].filter((b) => b.alt > 5).map((b) => b.name);
     const hidden = behind.filter((b) => b.alt > 5).map((b) => b.name);
     const cloudAt = d.clouds.find(([t]) => Math.abs(t - at) <= 1800);
-    const tip = `${this._clock(at)}: ${list.length ? `${list.join(', ')} up` : 'no planets up'}${cloudAt ? `, ${Math.round(cloudAt[1])}% cloud cover` : ''}`;
+    const said = (time, names, cover) => `${time}: ${names.length ? `${names.join(', ')} up` : 'no planets up'}${cover == null ? '' : `, ${Math.round(cover)}% cloud cover`}`;
+    const tip = said(this._clock(at), list, cloudAt?.[1]);
+    const ask = '. Slide along the bars for another time.';
+    // The most that are up together at any time of this night.
+    const crowd = (d.tracks[rows[0]] || []).map((_, k) => rows.filter((name) => d.tracks[name][k]?.[0] > 5)).reduce((a, b) => (b.join().length > a.join().length ? b : a), []);
 
     const m = d.moon;
     const dayDate = this._format({ month: 'short', day: 'numeric' });
@@ -1049,7 +1075,7 @@ class SkyCard extends EarthCard {
       ${this._canFollow() ? `<button data-act="compass" aria-pressed="${this._follow === 'on'}">Compass</button>` : ''}</div>`;
     return `${facts}<svg class="night" data-drag="turn" viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="The sky at ${html(this._clock(at))}, facing ${compass(facing)}">${s}</svg>${compassRow}
       <svg data-drag="when" viewBox="0 0 ${W} ${TH}" height="${TH}" role="img" aria-label="When the Moon and planets are up" style="margin-top:6px">${g}</svg>
-      <div class="tip">${html(tip)}${this._at ? '' : '. Slide along the bars for another time.'}</div>${moon}${events ? `<h3>Coming up</h3><ul>${events}</ul>` : ''}${nextEclipse}`;
+      ${steady(`${tip}${this._at ? '' : ask}`, [`${said(this._longest.clock, crowd, 100)}${ask}`])}${moon}${events ? `<h3>Coming up</h3><ul>${events}</ul>` : ''}${nextEclipse}`;
   }
 
   // The constellations: thin lines, and their names where there is room for them.
@@ -1208,7 +1234,8 @@ class SunCard extends EarthCard {
       if (hour % every === 0 && x(t) > left + 6 && x(t) < right - 10) s += `<text x="${x(t)}" y="${bottom + 16}" text-anchor="middle">${hour === 12 ? 'Noon' : html(this._hourName(t))}</text>`;
     }
     if (now > t0 && now < t1) s += `<line class="now" x1="${x(now)}" x2="${x(now)}" y1="20" y2="${bottom}"/><circle cx="${x(now)}" cy="${y(value(now, 1))}" r="5" fill="#f47230"/>${this._nowBox(x(now), 1, now, W)}`;
-    let tip = 'UV index today. Touch the curve for any time.';
+    const idle = 'UV index today. Touch the curve for any time.';
+    let tip = idle;
     if (this._at?.chart === 'uv') {
       const px = clamp(this._at.x, left, right);
       const t = t0 + ((px - left) / (right - left)) * (t1 - t0);
@@ -1246,7 +1273,8 @@ class SunCard extends EarthCard {
       month = name;
     }
     const long = (t) => { const s2 = Math.round(t / 60); return `${Math.floor(s2 / 60)}h ${s2 % 60}m`; };
-    let yearTip = 'Daylight through the year, starting today. Touch for any date.';
+    const whole = 'Daylight through the year, starting today. Touch for any date.';
+    let yearTip = whole;
     const hit = this._at?.chart === 'year' ? d.year.reduce((a, b) => (Math.abs(wx(b[0]) - this._at.x) < Math.abs(wx(a[0]) - this._at.x) ? b : a)) : null;
     if (hit) {
       g += `<line x1="${wx(hit[0])}" x2="${wx(hit[0])}" y1="${yt}" y2="${yb}" stroke="#fff" stroke-width="1.5"/>`;
@@ -1260,10 +1288,10 @@ class SunCard extends EarthCard {
       <div><div class="label">Sunburn in about</div><div class="value">${burn == null ? 'Not today' : burn > 240 * 60 ? 'over 4 h' : `${Math.round(burn / 60)} min`}</div></div></div>
       <div class="note" style="margin-bottom:10px">Sunburn time is a rough estimate for unprotected skin of type ${d.skin}. Water, sand and snow make it shorter.</div>
       <svg data-drag="uv" viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="UV index through the day">${s}</svg>
-      ${clouds ? '<div class="legend"><span><i style="background:#d28e05"></i>Clear sky</span><span><i style="background:#257de0"></i>With clouds</span></div>' : ''}<div class="tip">${html(tip)}</div>
+      ${clouds ? '<div class="legend"><span><i style="background:#d28e05"></i>Clear sky</span><span><i style="background:#257de0"></i>With clouds</span></div>' : ''}${steady(tip, [idle, `${this._longest.clock}: UV ${d.uv_peak.toFixed(1)}, 1000 W/m² in a clear sky${clouds ? `; UV ${d.uv_peak.toFixed(1)} with clouds` : ''}`])}
       <h3>Daylight: ${html(this._clock(q.sunrise))} to ${html(this._clock(q.sunset))}${q.length ? `, ${long(q.length)}` : ''}</h3>
       <div class="note" style="margin:0 4px 6px">${html([q.civil_start && q.civil_end ? `First light ${this._clock(q.civil_start)}, last light ${this._clock(q.civil_end)}` : '', `Sun highest ${this._clock(q.noon)}`, q.change == null ? '' : Math.abs(q.change) < 30 ? 'Same length as yesterday' : `${Math.round(Math.abs(q.change) / 60)} min ${q.change > 0 ? 'longer' : 'shorter'} than yesterday`].filter(Boolean).join('. '))}.</div>
-      <svg data-drag="year" viewBox="0 0 ${W} ${YH}" height="${YH}" role="img" aria-label="Sunrise and sunset through the year">${g}</svg><div class="legend"><span><i style="background:#f2c14e"></i>Sun up</span><span><i style="background:#b58b8b"></i>Bright twilight</span><span><i style="background:#4d6d94"></i>Faint twilight</span><span><i style="background:#1d3a5c"></i>Dark</span></div><div class="tip">${html(yearTip)}</div>`;
+      <svg data-drag="year" viewBox="0 0 ${W} ${YH}" height="${YH}" role="img" aria-label="Sunrise and sunset through the year">${g}</svg><div class="legend"><span><i style="background:#f2c14e"></i>Sun up</span><span><i style="background:#b58b8b"></i>Bright twilight</span><span><i style="background:#4d6d94"></i>Faint twilight</span><span><i style="background:#1d3a5c"></i>Dark</span></div>${steady(yearTip, [whole, `${this._longest.date}: ${this._longest.clock} to ${this._longest.clock}, 14h 48m of daylight`])}`;
   }
 
   getCardSize() { return 9; }
@@ -1367,13 +1395,14 @@ class BurnCard extends EarthCard {
     const [name, , words] = SKIN[skin - 1];
     const tones = SKIN.map(([, tone], i) => `${tone} ${(i * 100) / 6}% ${((i + 1) * 100) / 6}%`).join(',');
     const clouds = c.some((p) => p[3] != null && p[1] > 0);
+    const enough = (by) => `Enough UV to redden the skin by ${by}. It shows hours later.`;
     return `<div class="row"><div><div class="label" style="margin:0 4px">Type ${name}, in the sun from ${html(this._clock(start))}</div>
       <div class="big" aria-live="polite">${time == null ? 'Not before sunset' : span(time)}</div>
-      <div class="label" style="margin:0 4px">${time == null ? 'The UV is too weak for the rest of the day' : `Enough UV to redden the skin by ${html(this._clock(start + time))}. It shows hours later.`}</div></div>
-      ${this._start == null ? '' : `<button data-act="now">${up ? 'Now' : 'Reset'}</button>`}</div>
+      ${steady(time == null ? 'The UV is too weak for the rest of the day' : enough(this._clock(start + time)), [enough(this._longest.clock)], ['div', 'label', 'margin:0 4px'])}</div>
+      <button data-act="now"${this._start == null ? ' style="visibility:hidden"' : ''}>${up ? 'Now' : 'Reset'}</button></div>
       <div class="skin"><input type="range" min="1" max="6" step="1" value="${skin}" aria-label="Skin type" aria-valuetext="Type ${name}: ${words}" style="background:linear-gradient(to right,${tones}) border-box">
       <div class="types">${SKIN.map(([n], i) => (i + 1 === skin ? `<b>${n}</b>` : `<span>${n}</span>`)).join('')}</div></div>
-      <div class="tip" style="margin-bottom:10px">${words}. Slide to change.</div>
+      ${steady(`${words}. Slide to change.`, SKIN.map(([, , all]) => `${all}. Slide to change.`), ['div', 'tip', 'margin-bottom:10px'])}
       <svg data-drag="start" viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Time to sunburn for each skin type">${s}</svg>
       <div class="tip">Drag across the chart to start at another time.</div>
       <div class="note">${clouds ? 'Uses the cloud forecast.' : 'For a clear sky.'} A rough estimate for skin without sunscreen, not medical advice. People of one type differ, water, sand and snow shorten the time, and UV harms every skin type before it shows.</div>`;
@@ -1675,12 +1704,15 @@ class WaveCard extends EarthCard {
       if (cx - nx > 60) s += `<circle cx="${x(peak)}" cy="${y(top_ * unit)}" r="3.5" fill="#257de0"/><text class="halo strong" x="${cx}" y="${y(top_ * unit) - 20}" text-anchor="middle">${html(`${short(peak)} ${this._format({ hour: 'numeric' })(peak)}`)}</text><text class="halo" x="${cx}" y="${y(top_ * unit) - 7}" text-anchor="middle">${this._high(top_)}</text>`;
     }
     s += `<line class="now" x1="${nx}" x2="${nx}" y1="22" y2="${bottom}"/>${seen ? `<circle cx="${x(seen.at)}" cy="${y(seen.height * unit)}" r="4.5" fill="#878787" stroke="var(--card-background-color, #fff)" stroke-width="1.5"/>` : ''}${this._nowBox(nx, 3, now, W)}`;
-    let tip = d.spots.length > 1 ? 'Touch the curve for any time, and the shore below for any place.' : 'Touch the curve for any time.';
+    const idle = d.spots.length > 1 ? 'Touch the curve for any time, and the shore below for any place.' : 'Touch the curve for any time.';
+    const said = (day, time, high, from, period, swell) => `Forecast for ${day} ${time}: ${high} from the ${from}, every ${period} s. Swell ${swell}.`;
+    let tip = idle;
     if (px != null) {
       const was = seen && at <= seen.at ? d.seen.height[chosen][Math.max(0, Math.round((at - d.seen.start) / d.seen.step))] : null;
       const v = was ?? this._level(spot.height, d, at);
       s += `<line class="cursor" x1="${px}" x2="${px}" y1="${top - 6}" y2="${bottom}"/><circle cx="${px}" cy="${y(v * unit)}" r="4" fill="var(--primary-text-color)"/>`;
-      tip = html(was != null ? `${this._format({ weekday: 'long' })(at)} ${this._clock(at)}: ${this._high(v)}, estimated from buoys.` : `Forecast for ${this._format({ weekday: 'long' })(at)} ${this._clock(at)}: ${this._high(v)} from the ${wind(this._of(spot.from, d, at))}, every ${this._of(spot.period, d, at)} s. Swell ${this._high(this._level(spot.swell, d, at))}.`);
+      const day = this._format({ weekday: 'long' })(at);
+      tip = was != null ? `${day} ${this._clock(at)}: ${this._high(v)}, estimated from buoys.` : said(day, this._clock(at), this._high(v), wind(this._of(spot.from, d, at)), this._of(spot.period, d, at), this._high(this._level(spot.swell, d, at)));
     }
     const name = this._named(d, chosen);
     const days = Math.round((t1 - now) / DAY);
@@ -1691,7 +1723,7 @@ class WaveCard extends EarthCard {
       <div><div class="label">Forecast high, ${days} days</div><div class="value">${html(`${short(peak)} ${this._format({ hour: 'numeric' })(peak)}`)}, ${this._high(top_)}</div></div></div>
       <svg data-drag="waves" viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Wave height">${s}</svg>
       <div class="legend">${seen ? '<span><i style="background:#878787"></i>Estimated from buoys</span>' : ''}<span><i style="background:#257de0"></i>Forecast</span><span><i style="background:repeating-linear-gradient(90deg,#00a888 0 5px,transparent 5px 8px)"></i>Forecast swell from far away</span></div>
-      <div class="tip" style="margin-top:6px">${tip}</div>${this._record(d) ? '<div class="choice" style="justify-content:center"><button data-act="past">Look back</button></div>' : ''}${d.shore.length ? this._shoreline(d, W, this._along(d, now, at, px == null, t0, t1), chosen) : ''}<div class="note">${feet ? source : source.replace('30 to 50 ft', '10 to 15 m')}${d.shore.length && d.relief ? ` The faint lines are the land every ${this._drawn.every} ${feet ? 'ft' : 'm'}, and the sea floor ${this._drawn.sea.join(', ').replace(/, (\d+)$/, ' and $1')} ${feet ? 'ft' : 'm'} deep.` : ''}</div>`;
+      ${steady(tip, [idle, said(this._longest.day, this._longest.clock, this._high(top_), 'WNW', Math.max(...spot.period), this._high(Math.max(...spot.swell)))], ['div', 'tip', 'margin-top:6px'])}${this._record(d) ? '<div class="choice" style="justify-content:center"><button data-act="past">Look back</button></div>' : ''}${d.shore.length ? this._shoreline(d, W, this._along(d, now, at, px == null, t0, t1), chosen) : ''}<div class="note">${feet ? source : source.replace('30 to 50 ft', '10 to 15 m')}${d.shore.length && d.relief ? ` The faint lines are the land every ${this._drawn.every} ${feet ? 'ft' : 'm'}, and the sea floor ${this._drawn.sea.join(', ').replace(/, (\d+)$/, ' and $1')} ${feet ? 'ft' : 'm'} deep.` : ''}</div>`;
   }
 
   // The lines of the map: the land in even steps, the sea floor closer together where it is shallow.
@@ -1732,6 +1764,7 @@ class WaveCard extends EarthCard {
     return {
       most, peak: (i) => Math.max(...d.spots[i].height, seen[i]?.height ?? 0),
       level: (i) => (use && seen[i] ? seen[i].height : this._level(d.spots[i].height, d, at)),
+      long: `Along the shore, forecast for ${this._longest.day} ${this._longest.clock}`,
       title: use ? `Along the shore, estimated from buoys, ${this._clock(last)}` : live ? 'Along the shore, forecast for now' : `Along the shore, forecast for ${day === 'Today' ? 'today' : day === 'Tomorrow' ? 'tomorrow' : day} ${this._clock(at)}`,
     };
   }
@@ -1801,7 +1834,7 @@ class WaveCard extends EarthCard {
       <div class="facts snug"><div><div class="label">Estimated from buoys</div><div class="value">${was == null ? '–' : this._high(was)}</div></div><div><div class="label">Forecast ${before} before</div><div class="value">${said == null ? 'Not kept' : this._high(said)}</div></div></div>
       <svg data-drag="past" viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Wave height in the past, and what was forecast">${s}</svg>
       <div class="legend"><span><i style="background:#878787"></i>Estimated from buoys</span><span><i style="background:repeating-linear-gradient(90deg,#257de0 0 3px,transparent 3px 6px)"></i>Forecast ${before} before</span></div>
-      <div class="tip" style="margin-top:6px">${html(words)}</div>
+      ${steady(words, ['Touch the curve or move the slider.', `The forecast was ${this._high(peak)} too high.`], ['div', 'tip', 'margin-top:6px'])}
       <input class="time" type="range" min="0" max="${r.count - 1}" step="1" value="${n}" aria-label="Look back" aria-valuetext="${html(moment)}"><div class="ends label"><span>${html(date(time(0)))}</span><span>${html(date(time(r.count - 1)))}</span></div>
       <div class="choice"><span class="label">Forecast made</span>${[1, 2, 3].map((v) => `<button data-act="ahead${v}" aria-pressed="${v === lead}">${v} day${v > 1 ? 's' : ''}</button>`).join('')}<span class="label">before</span></div>
       <div class="note">${html(score)}</div>${d.shore.length ? this._shoreline(d, W, along, chosen) : ''}<div class="note">The estimates are by CDIP, Scripps Institution of Oceanography: its model with what buoys measured. Nothing is measured at the beach itself.</div>`;
@@ -1875,8 +1908,11 @@ class WaveCard extends EarthCard {
     s += `<text x="8" y="14">← ${cap(near)}</text><text x="${W / 2}" y="14" text-anchor="middle">Open sea</text><text x="${W - 8}" y="14" text-anchor="end">${cap(far)} →</text>`;
     this._nearest = (px) => place.reduce((best, p, i) => (Math.abs(p[0] - px) < Math.abs(place[best][0] - px) ? i : best), 0);
     const curve = this._looking ? 'curve' : 'forecast';
-    const tip = over == null ? `Seen from the land. Tap a place for its ${curve}.` : `${cap(this._named(d, over))}: ${this._high(along.level(over))}. Tap for its ${curve}.`;
-    return `<h3>${html(along.title)}</h3><svg data-drag="shore" tabindex="0" viewBox="0 0 ${W} ${H.toFixed(1)}" height="${H.toFixed(1)}" style="border-radius:12px;background:color-mix(in srgb, #257de0 8%, transparent);cursor:pointer" role="img" aria-label="Wave height along the shore. The arrow keys choose a place.">${s}</svg><div class="tip" style="margin-top:6px">${html(tip)}</div>`;
+    const idle = `Seen from the land. Tap a place for its ${curve}.`;
+    if (this._wordy?.d !== d || this._wordy.feet !== this._feet) this._wordy = { d, feet: this._feet, i: d.spots.reduce((best, _, i) => (this._named(d, i).length > this._named(d, best).length ? i : best), 0) };
+    const said = (i, v) => `${cap(this._named(d, i))}: ${this._high(v)}. Tap for its ${curve}.`;
+    const tip = over == null ? idle : said(over, along.level(over));
+    return `${steady(along.title, along.long ? [along.long] : [], ['h3', '', ''])}<svg data-drag="shore" tabindex="0" viewBox="0 0 ${W} ${H.toFixed(1)}" height="${H.toFixed(1)}" style="border-radius:12px;background:color-mix(in srgb, #257de0 8%, transparent);cursor:pointer" role="img" aria-label="Wave height along the shore. The arrow keys choose a place.">${s}</svg>${steady(tip, [idle, said(this._wordy.i, along.most)], ['div', 'tip', 'margin-top:6px'])}`;
   }
 
   getCardSize() { return 11; }

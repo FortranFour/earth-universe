@@ -167,6 +167,40 @@ with sync_playwright() as p:
         back.evaluate(f"{root}.querySelector('button[data-act=past]').click()")
         check(f"back {name}: and again the forecast", back.evaluate(f"!!{root}.querySelector('svg[data-drag=waves]') && !{slider}"), True)
         back.close()
+    # Nothing below a line may jump while a finger slides over a chart, whatever the line says.
+    record = whole["past"]["start"] + whole["past"]["count"] * whole["past"]["step"] + 1800
+    for units in ("mi", "km"):
+        for width in (320, 350, 370, 400, 480):
+            jumps = []
+            for card, data, at, open_ in (*((c, None, NOW, None) for c in ("tide", "sky", "sun", "current", "burn", "wave")), ("tide", "sea.json", json.load(open("dev/sea.json"))["tide"]["surge"]["start"] + 12 * 3600, None),
+                                          ("wave", "past.json", record, None), ("wave", "past.json", record, "past")):
+                still = browser.new_page(viewport={"width": width + 24, "height": 2600})
+                still.on("pageerror", lambda e: errors.append(str(e)))
+                still.clock.set_fixed_time(at)
+                still.goto(f"http://127.0.0.1:{server.server_port}/dev/harness.html")
+                still.evaluate(f"{f'window.DATA={data!r}; ' if data else ''}make(['earth-universe-{card}-card'],false,{width},'America/Los_Angeles','{units}',{{summary:true,spot:'Scripps Pier'}})")
+                if data == "past.json":
+                    still.evaluate("(async()=>{const d=await (await fetch('past.json')).json();window.hass.callWS=async()=>structuredClone(d);await page.children[0]._load()})()")
+                still.wait_for_timeout(250)
+                root = "page.children[0].shadowRoot"
+                tall = "Math.round(page.children[0].getBoundingClientRect().height)"
+                if open_:
+                    still.evaluate(f"{root}.querySelector('button[data-act={open_}]').click()")
+                    still.wait_for_timeout(200)
+                for chart in still.evaluate(f"[...{root}.querySelectorAll('svg[data-drag]')].map(s=>s.dataset.drag)"):
+                    b = still.evaluate(f"(()=>{{const b={root}.querySelector('svg[data-drag={chart}]').getBoundingClientRect();return [b.x,b.y,b.width,b.height]}})()")
+                    heights = {still.evaluate(tall)}
+                    still.mouse.move(b[0] + b[2] * 0.1, b[1] + b[3] * 0.5)
+                    still.mouse.down()
+                    for i in range(10, 98, 2):
+                        still.mouse.move(b[0] + b[2] * i / 100, b[1] + b[3] * 0.5)
+                        still.wait_for_timeout(18)
+                        heights.add(still.evaluate(tall))
+                    still.mouse.up()
+                    if max(heights) - min(heights) > 1:
+                        jumps.append((card, data, open_, chart, sorted(heights)))
+                still.close()
+            check(f"still {width} {units}: nothing jumps while sliding", jumps, [])
     # Without estimates it all is a forecast, and says so.
     plain = browser.new_page(viewport={"width": 400, "height": 1200})
     plain.on("pageerror", lambda e: errors.append(str(e)))

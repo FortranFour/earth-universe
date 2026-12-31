@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.2
+
+- The cards no longer jump while you slide over a chart. A line that sometimes needed a second row pushed everything below it down and up again. It now keeps the room of its longest wording, on all the cards.
+
 ## 0.11.1
 
 - The Sunlight card shows the UV under the clouds for the whole day. It used to forget the hours before a restart of Home Assistant. Hours that are still missing are filled in from the clouds that the weather entity reported.
