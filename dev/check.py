@@ -320,11 +320,22 @@ with sync_playwright() as p:
     # As it was: an iPhone, following.
     sky.evaluate("DeviceOrientationEvent.requestPermission = async () => 'granted'; " + again)
     sky.wait_for_timeout(300)
+    sky.evaluate(f"{button}.click()")
+    sky.wait_for_timeout(200)
     for kind in ("deviceorientation", "deviceorientationabsolute"):
         for _ in range(4):
             sky.evaluate(apple, [kind, 77, 5, 200])
             sky.wait_for_timeout(120)
-    # Turning by hand lets go of the compass.
+    # Turning by hand lets go of the compass, and clicks.
+    felt = "window.felt.splice(0)"
+    sky.evaluate("window.felt = []; window.addEventListener('haptic', (e) => window.felt.push(e.detail))")
+    for compass in (200, 240, 290):
+        for kind in ("deviceorientation", "deviceorientationabsolute"):
+            for _ in range(4):
+                sky.evaluate(apple, [kind, 77, 5, compass])
+                sky.wait_for_timeout(90)
+    check("clicks: the phone did turn it", sky.evaluate(now), close(301))
+    check("clicks: none when the phone turns it", sky.evaluate(felt), [])
     dial = sky.evaluate("(()=>{const b=page.children[0].shadowRoot.querySelector('[data-drag=dial]').getBoundingClientRect();return [b.x+b.width/2,b.y+b.height/2,b.width/2]})()")
     before = sky.evaluate(now)
     sky.mouse.move(dial[0], dial[1] - dial[2] * 0.7)
@@ -333,6 +344,10 @@ with sync_playwright() as p:
     sky.mouse.move(dial[0] - dial[2] * 0.7, dial[1], steps=4)
     sky.mouse.up()
     check("dial: a quarter turn by hand", sky.evaluate(now), close(before + 90))
+    check("clicks: every 15 degrees by hand, one of them firm", sky.evaluate(felt), lambda f: 4 <= len(f) <= 6 and f.count("medium") == 1 and set(f) == {"medium", "selection"})
+    sky.mouse.down()
+    sky.mouse.up()
+    sky.evaluate(felt)
     sky.evaluate("page.children[0].shadowRoot.querySelector('[data-drag=dial]').focus()")
     before = sky.evaluate(now)
     sky.keyboard.press("ArrowLeft")
@@ -343,6 +358,12 @@ with sync_playwright() as p:
     sky.mouse.move(box[0] + 100, box[1] + 60, steps=5)
     sky.mouse.up()
     check("sky: dragged sideways", sky.evaluate(now), close(before + 100 / box[2] * 200))
+    check("clicks: when the sky is dragged", sky.evaluate(felt), lambda f: 3 <= len(f) <= 5)
+    # A finger that trembles on a mark: one click, not a rattle.
+    sky.evaluate("(()=>{const c=page.children[0];window.g={};let at=100;for(const to of [106,104,105.5,104.2,106,104.8,105.3]){c._click(window.g,at,to);at=to}})()")
+    check("clicks: no rattle on a mark", sky.evaluate(felt), ["selection"])
+    sky.evaluate("(()=>{const c=page.children[0];const g={};c._click(g,80,95);c._click(g,95,99);c._click(g,99,85);c._config.clicks=false;c._click({},0,100);c._config.clicks=true})()")
+    check("clicks: again after leaving a mark, and none when turned off", sky.evaluate(felt), ["medium", "medium"])
     if OUT:
         page.screenshot(path=f"{OUT}/phone.png", full_page=True)
     chip = "page.children[0].shadowRoot.querySelector('.label').textContent"

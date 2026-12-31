@@ -38,9 +38,9 @@ summary: true                           # the main points in words, at the top; 
 
 All of this is in the card editor too. The summary is tinted with your theme's primary color.
 
-The sky card also takes `events`, how many coming events to list (6), `compass`, whether it follows the phone's compass (`true`), and `constellations`, whether their lines and names are drawn when you touch the sky (`touch`), `always` or `never`.
+The sky card also takes `events`, how many coming events to list (6), `compass`, whether it follows the phone's compass (`true`), `clicks`, whether you feel a click every 15° when you turn the sky by hand (`true`), and `constellations`, whether their lines and names are drawn when you touch the sky (`touch`), `always` or `never`.
 
-**Which way the sky faces:** drag it sideways, or turn the dial under it. On a phone it turns with you as you do, held flat or up against the sky. Phones only allow that on an https address, and an iPhone asks first. It asks again each time a page is opened, so on an iPhone the sky only follows after you tap **Compass**. A phone's compass can be several degrees off, more so near metal.
+**Which way the sky faces:** drag it sideways, or turn the dial under it. In the Home Assistant app, and on Android phones, you feel a click every 15°, a firmer one at north, east, south and west. On a phone it turns with you as you do, held flat or up against the sky. Phones only allow that on an https address, and an iPhone asks first. It asks again each time a page is opened, so on an iPhone the sky only follows after you tap **Compass**. A phone's compass can be several degrees off, more so near metal.
 
 **Another place**, such as a holiday home: add the integration again and choose the location and its time zone. Each card then has a *Place* choice.
 

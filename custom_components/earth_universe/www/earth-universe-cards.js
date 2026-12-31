@@ -104,13 +104,14 @@ const STYLE = `
 `;
 
 const COMPASS = { name: 'compass', default: true, selector: { boolean: {} } };
+const CLICKS = { name: 'clicks', default: true, selector: { boolean: {} } };
 const SHAPES = { name: 'constellations', default: 'touch', selector: { select: { mode: 'dropdown', options: [{ value: 'touch', label: 'When the sky is touched' }, { value: 'always', label: 'Always' }, { value: 'never', label: 'Never' }] } } };
 const PLACE = { name: 'place', selector: { config_entry: { integration: 'earth_universe' } } };
 // The places on the shore that a wave card last showed, for its editor.
 let shore = [];
 const spots = () => ({ name: 'spot', selector: { select: { mode: 'dropdown', custom_value: true, options: shore } } });
 const SUMMARY = { name: 'summary', selector: { boolean: {} } };
-const LABELS = { spot: 'Start at this place (near home if empty)', constellations: 'Constellations', title: 'Title (leave empty for none)', summary: 'Summary at the top', place: 'Place (home if empty)', events: 'How many coming events', compass: 'Turn the sky with the phone’s compass' };
+const LABELS = { spot: 'Start at this place (near home if empty)', constellations: 'Constellations', title: 'Title (leave empty for none)', summary: 'Summary at the top', place: 'Place (home if empty)', events: 'How many coming events', compass: 'Turn the sky with the phone’s compass', clicks: 'Clicks you can feel when you turn it by hand' };
 const computeLabel = (s) => LABELS[s.name] || s.name;
 
 class EarthCard extends HTMLElement {
@@ -786,8 +787,27 @@ class SkyCard extends EarthCard {
     if (!g) return;
     const by = chart === 'turn' ? (g.fx - more.fx) * VIEW : ((((g.spin - spin) % 360) + 540) % 360) - 180;
     if (!g.moved && Math.abs(by) < 3) return;
+    this._click(g, g.from + (g.moved ? g.by : 0), g.from + by);
     g.moved = true;
+    g.by = by;
     this._turn(g.from + by);
+  }
+
+  // A click every 15 degrees, firmer at north, east, south and west, for a finger only: never
+  // when the phone's compass turns the sky. The app of Home Assistant makes it felt.
+  _click(g, was, is) {
+    if (this._config.clicks === false) return;
+    if (g.mark != null && Math.abs(is - g.mark) >= 4) g.clear = true;
+    const [low, high] = was < is ? [Math.floor(was / 15) + 1, Math.floor(is / 15)] : [Math.ceil(is / 15), Math.ceil(was / 15) - 1];
+    const marks = [];
+    for (let i = low; i <= high; i += 1) marks.push(i * 15);
+    if (!marks.length) return;
+    const mark = marks.find((m) => m % 90 === 0) ?? (was < is ? marks.at(-1) : marks[0]);
+    // A finger that rests on a mark does not rattle.
+    if (mark === g.mark && !g.clear) return;
+    g.mark = mark;
+    g.clear = false;
+    this.dispatchEvent(new CustomEvent('haptic', { detail: mark % 90 === 0 ? 'medium' : 'selection', bubbles: true, composed: true }));
   }
 
   // A tap on the dial turns to that side.
@@ -1150,7 +1170,7 @@ class SkyCard extends EarthCard {
 
   static getConfigForm() {
     return {
-      schema: [{ name: 'title', selector: { text: {} } }, SUMMARY, { name: 'events', default: 6, selector: { number: { min: 0, max: 20, mode: 'box' } } }, SHAPES, COMPASS, PLACE],
+      schema: [{ name: 'title', selector: { text: {} } }, SUMMARY, { name: 'events', default: 6, selector: { number: { min: 0, max: 20, mode: 'box' } } }, SHAPES, COMPASS, CLICKS, PLACE],
       computeLabel,
     };
   }

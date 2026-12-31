@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.0
+
+- The night sky clicks under your finger when you turn it by hand, on the dial or by dragging the sky: a light click every 15°, and a firmer one at north, east, south and west. It is silent while it follows the phone's compass. It is felt in the Home Assistant app and on Android phones; Safari on an iPhone does not let a page do this. To turn it off: *Clicks you can feel when you turn it by hand* in the card editor, or `clicks: false`.
+
 ## 0.12.0
 
 - The map along the shore on the wave card is shaded: the stronger the color, the higher the land and the deeper the sea. The lines alone did not say which way was up. A few heights and depths are written where there is room.
