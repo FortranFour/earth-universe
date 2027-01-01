@@ -1208,9 +1208,11 @@ class SunCard extends EarthCard {
     const left = strong.length && strong.at(-1) > now;
     const up = sunrise && sunset ? now > sunrise && now < sunset : d.uv > 0;
     const uv = d.uv ?? 0;
+    // On a winter day it can be strong for a moment only, which has no "from" and "until" worth giving.
+    const brief = left && strong[0] > now && strong.at(-1) - strong[0] < 3600;
     const title = up ? `UV is ${band(uv).toLowerCase()} now` : sunset && now > sunset ? 'The Sun has set' : 'The Sun is not up';
     return [up ? 'mdi:white-balance-sunny' : 'mdi:weather-sunset', title,
-      left ? `Protect your skin ${strong[0] > now ? `from ${this._clock(strong[0])} ` : ''}until ${this._clock(strong.at(-1))}.` : up ? 'The UV stays low for the rest of the day.' : '',
+      brief ? `Protect your skin around ${this._clock((strong[0] + strong.at(-1)) / 2)}.` : left ? `Protect your skin ${strong[0] > now ? `from ${this._clock(strong[0])} ` : ''}until ${this._clock(strong.at(-1))}.` : up ? 'The UV stays low for the rest of the day.' : '',
       sunset && now < sunset ? `${d.day.golden_end > now ? `Golden light from ${this._clock(d.day.golden_end)}, s` : 'S'}unset at ${this._clock(sunset)}.` : '',
       !up && d.day.length ? `Daylight today: ${span(d.day.length)}.` : ''];
   }

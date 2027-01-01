@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.1
+
+- On a winter day when the UV is strong enough for sun protection only for a moment, the sunlight card said to protect your skin "from 11:30 AM until 11:30 AM". It now says "around 11:30 AM".
+
 ## 0.13.0
 
 - The night sky clicks under your finger when you turn it by hand, on the dial or by dragging the sky: a light click every 15°, and a firmer one at north, east, south and west. It is silent while it follows the phone's compass. It is felt in the Home Assistant app and on Android phones; Safari on an iPhone does not let a page do this. To turn it off: *Clicks you can feel when you turn it by hand* in the card editor, or `clicks: false`.

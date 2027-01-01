@@ -108,6 +108,14 @@ with sync_playwright() as p:
     check("sun: the sunburn note is under the sunburn time", sun.evaluate("(()=>{const n=page.children[0].shadowRoot.querySelectorAll('.note');return [[...n].filter((e)=>e.textContent.startsWith('Sunburn')).length,n[0].previousElementSibling.classList.contains('facts'),n[0].textContent.startsWith('Sunburn')]})()"), [1, True, True])
     if OUT:
         sun.screenshot(path=f"{OUT}/sun.png", full_page=True)
+    say = """(peaks)=>{const card=page.children[0],S=card.constructor.prototype._summary,noon=1e9-1e9%86400+72000;
+      const d={day:{sunrise:noon-18000,sunset:noon+18000,golden_end:noon+15000,length:36000},uv:1,curve:[...Array(21)].map((_,i)=>[noon-18000+i*1800,0,0,peaks.includes(i)?2.6:1])};
+      return [S.call(card,d,noon-9000)[2],card._clock(noon),card._clock(noon+900),card._clock(noon+3600)]}"""
+    one, two, long = (sun.evaluate(say, p) for p in ([10], [10, 11], [10, 11, 12]))
+    check("sun: strong for a moment", one[0], f"Protect your skin around {one[1]}.")
+    check("sun: for half an hour", two[0], f"Protect your skin around {two[2]}.")
+    check("sun: for an hour", long[0], f"Protect your skin from {long[1]} until {long[3]}.")
+    check("sun: not at all", sun.evaluate(say, [])[0], "The UV stays low for the rest of the day.")
     sun.close()
     # The sea level forecast on the tide card: one dashed line and one sentence more.
     level = page.context.new_page()
